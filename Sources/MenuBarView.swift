@@ -73,6 +73,7 @@ struct MenuBarView: View {
                                     store.collapsedGroups.insert(group.name)
                                 }
                             }
+                            .onDrop(of: [.text], delegate: MenuBarGroupDropDelegate(group: group.name, store: store))
 
                             if !store.collapsedGroups.contains(group.name) {
                                 ForEach(group.systems) { system in
@@ -225,6 +226,28 @@ struct MenuBarDropDelegate: DropDelegate {
             guard let id = object as? String else { return }
             Task { @MainActor in
                 store.moveSystem(id: id, before: target.id)
+                store.draggingSystemID = nil
+                store.dropTargetSystemID = nil
+            }
+        }
+        return true
+    }
+}
+
+struct MenuBarGroupDropDelegate: DropDelegate {
+    let group: String
+    let store: SystemStore
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let provider = info.itemProviders(for: [.text]).first else { return false }
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let id = object as? String else { return }
+            Task { @MainActor in
+                store.moveSystemToGroup(id: id, group: group)
                 store.draggingSystemID = nil
                 store.dropTargetSystemID = nil
             }

@@ -433,6 +433,14 @@ final class SystemStore: ObservableObject {
         showToast("已新增 \(name)")
     }
 
+    func moveSystemToGroup(id: String, group: String) {
+        guard let index = systems.firstIndex(where: { $0.id == id }) else { return }
+        var source = systems.remove(at: index)
+        source.group = group
+        systems.append(source)
+        save()
+    }
+
     func beginEditing(_ system: SAPSystem) {
         menuEditingSystem = system
         menuEditName = system.name
