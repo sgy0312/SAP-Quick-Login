@@ -1,0 +1,239 @@
+import SwiftUI
+import AppKit
+
+struct SIDBadge: View {
+    let sid: String
+    var selected: Bool = false
+    var compact: Bool = false
+
+    var body: some View {
+        Text(sid)
+            .font(.system(size: compact ? 8 : 9, weight: .bold, design: .monospaced))
+            .foregroundStyle(selected ? Color.white : Color(red: 0.25, green: 0.36, blue: 0.47))
+            .frame(width: compact ? 26 : 30, height: compact ? 26 : 30)
+            .background(
+                RoundedRectangle(cornerRadius: compact ? 7 : 8)
+                    .fill(selected ? Color.white.opacity(0.18) : Color(red: 0.93, green: 0.95, blue: 0.97))
+            )
+    }
+}
+
+struct KeyStatusIcon: View {
+    let saved: Bool
+    var selected: Bool = false
+    var size: CGFloat = 12
+
+    var body: some View {
+        Image(systemName: saved ? "key.fill" : "key")
+            .font(.system(size: size, weight: .medium))
+            .foregroundStyle(selected ? Color.white : (saved ? Theme.green : Color.secondary.opacity(0.55)))
+            .help(saved ? "已保存密码" : "未保存密码")
+    }
+}
+
+struct LayoutSwitch: View {
+    @Binding var layout: AppLayout
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(AppLayout.selectable) { item in
+                Button {
+                    layout = item
+                } label: {
+                    Image(systemName: item == .compact ? "list.bullet" : "sidebar.left")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 22, height: 22)
+                        .foregroundStyle(layout == item ? Theme.accent : Color.secondary)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(layout == item ? Color(nsColor: .windowBackgroundColor) : Color.clear)
+                                .shadow(color: layout == item ? .black.opacity(0.08) : .clear, radius: 1, y: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(item.title)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.055)))
+    }
+}
+
+struct SearchBar: View {
+    @Binding var text: String
+    var focused: FocusState<Bool>.Binding
+    var onSubmit: () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(.secondary)
+
+            TextField("搜索系统、SID、服务器…", text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused(focused)
+                .onSubmit(onSubmit)
+
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            Text("⌘K")
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.7))
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.line, lineWidth: 1))
+                )
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Theme.searchBackground))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .stroke(focused.wrappedValue ? Theme.accent.opacity(0.38) : Color.clear, lineWidth: 1)
+        )
+    }
+}
+
+struct StatusBar: View {
+    let count: Int
+    let savedCount: Int
+    var onManage: () -> Void
+    var onReimport: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("\(count) 个系统")
+            Text("·").foregroundStyle(.secondary.opacity(0.6))
+            Text("\(savedCount) 个已保存密码")
+            Spacer(minLength: 8)
+            Button(action: onManage) {
+                Label("管理密码", systemImage: "key")
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Color.clear))
+
+            Button(action: onReimport) {
+                Label("重新导入", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.18))
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+}
+
+struct TitleBar: View {
+    @Binding var layout: AppLayout
+    var onSettings: () -> Void
+
+    var body: some View {
+        ZStack {
+            Text("SAP 快捷登录")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+
+            HStack(spacing: 4) {
+                Spacer()
+                LayoutSwitch(layout: $layout)
+                Button(action: onSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 13))
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("管理密码")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.16))
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+}
+
+struct EmptyState: View {
+    let title: String
+    let message: String
+
+    var body: some View {
+        VStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(.secondary.opacity(0.65))
+                .padding(.bottom, 5)
+            Text(title)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.primary)
+            Text(message)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 280)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(30)
+    }
+}
+
+struct ToastView: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.black.opacity(0.86))
+                    .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
+            )
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+struct WindowAccessor: NSViewRepresentable {
+    var onWindow: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            onWindow(view.window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            onWindow(nsView.window)
+        }
+    }
+}

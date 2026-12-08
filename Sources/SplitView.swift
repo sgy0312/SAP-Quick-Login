@@ -1,0 +1,221 @@
+import SwiftUI
+
+struct SplitView: View {
+    @EnvironmentObject var store: SystemStore
+    var searchFocused: FocusState<Bool>.Binding
+    var onManage: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            SidebarView()
+            Rectangle()
+                .fill(Theme.line)
+                .frame(width: 1)
+            VStack(spacing: 0) {
+                SearchBar(text: $store.searchText, focused: searchFocused) {
+                    if let selected = store.selectedSystem {
+                        store.requestLaunch(selected)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
+
+                TableHeader()
+
+                if store.visibleSystems.isEmpty {
+                    EmptyState(
+                        title: "这个工作区没有系统",
+                        message: "换一个工作区，或点底部“重新导入”从 SAP GUI 同步。"
+                    )
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(store.visibleSystems) { system in
+                                SystemTableRow(
+                                    system: system,
+                                    selected: store.selectedID == system.id,
+                                    onSelect: { store.selectedID = system.id },
+                                    onLaunch: { store.requestLaunch(system) }
+                                )
+                            }
+                        }
+                        .padding(.bottom, 8)
+                    }
+                }
+
+                StatusBar(
+                    count: store.visibleSystems.count,
+                    savedCount: store.visibleSystems.filter(\.isPasswordSaved).count,
+                    onManage: onManage,
+                    onReimport: { store.importFromLandscape() }
+                )
+            }
+            .background(Color.clear)
+        }
+        .background(Color.clear)
+    }
+}
+
+struct SidebarView: View {
+    @EnvironmentObject var store: SystemStore
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("工作区")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(store.systems.count)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary.opacity(0.75))
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 38)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+
+            ScrollView {
+                VStack(spacing: 2) {
+                    SidebarItem(
+                        title: "全部系统",
+                        count: store.systems.count,
+                        active: store.selectedGroup == nil
+                    ) {
+                        store.selectedGroup = nil
+                    }
+
+                    ForEach(store.orderedGroupNames, id: \.self) { group in
+                        SidebarItem(
+                            title: group,
+                            count: store.groupCounts[group] ?? 0,
+                            active: store.selectedGroup == group
+                        ) {
+                            store.selectedGroup = group
+                        }
+                    }
+                }
+                .padding(8)
+            }
+
+            Spacer(minLength: 0)
+
+            HStack {
+                Text("JavaGUI Services")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary.opacity(0.75))
+                Spacer()
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 34)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+        }
+        .frame(width: 190)
+        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.42))
+    }
+}
+
+struct SidebarItem: View {
+    let title: String
+    let count: Int
+    let active: Bool
+    var onSelect: () -> Void
+
+    var body: some View {
+        Button(action: onSelect) {
+            HStack(spacing: 8) {
+                Image(systemName: "folder")
+                    .font(.system(size: 12))
+                    .foregroundStyle(active ? Theme.accent : Color.secondary.opacity(0.75))
+                    .frame(width: 14)
+                Text(title)
+                    .font(.system(size: 12, weight: active ? .semibold : .regular))
+                    .foregroundStyle(active ? Theme.accent : Color.primary)
+                Spacer()
+                Text("\(count)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(active ? Theme.accent.opacity(0.75) : Color.secondary.opacity(0.7))
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 32)
+            .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(active ? Theme.accent.opacity(0.10) : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct TableHeader: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("系统")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("SID")
+                .frame(width: 38, alignment: .leading)
+            Text("客户端")
+                .frame(width: 42, alignment: .leading)
+            Text("服务器")
+                .frame(width: 112, alignment: .leading)
+            Text("用户")
+                .frame(width: 58, alignment: .leading)
+            Text("密码")
+                .frame(width: 32, alignment: .center)
+        }
+        .font(.system(size: 9.5, weight: .semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 14)
+        .frame(height: 24)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+}
+
+struct SystemTableRow: View {
+    let system: SAPSystem
+    let selected: Bool
+    var onSelect: () -> Void
+    var onLaunch: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(system.name)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(system.sid)
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
+                .frame(width: 38, alignment: .leading)
+            Text(system.clientLabel)
+                .font(.system(size: 10.5))
+                .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
+                .frame(width: 42, alignment: .leading)
+            Text(system.server)
+                .font(.system(size: 10.5))
+                .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
+                .lineLimit(1)
+                .frame(width: 112, alignment: .leading)
+            Text(system.displayUser)
+                .font(.system(size: 10.5))
+                .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
+                .lineLimit(1)
+                .frame(width: 58, alignment: .leading)
+            KeyStatusIcon(saved: system.isPasswordSaved, selected: selected, size: 11)
+                .frame(width: 32)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 40)
+        .contentShape(Rectangle())
+        .background(selected ? Theme.accent : Color.clear)
+        .onTapGesture {
+            onSelect()
+            onLaunch()
+        }
+        .help("单击登录 \(system.name)")
+    }
+}

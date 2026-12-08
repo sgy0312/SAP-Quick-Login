@@ -1,0 +1,368 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+struct MenuBarView: View {
+    @EnvironmentObject var store: SystemStore
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var vault = PasswordVault.shared
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        ZStack {
+            GlassShelfBackground(cornerRadius: 16)
+            Color(nsColor: .windowBackgroundColor).opacity(0.78)
+            if !vault.isUnlocked {
+                VaultGateView(vault: vault, store: store, compact: true)
+                    .frame(width: 380, height: 420)
+            } else {
+                unlockedContent
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var unlockedContent: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("SAP 快捷登录")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Button {
+                    openMainWindow()
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("打开主窗口")
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 40)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+
+            SearchBar(text: $store.searchText, focused: $searchFocused) {
+                if let selected = store.selectedSystem {
+                    launchFromMenuBar(selected)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.top, 9)
+            .padding(.bottom, 7)
+
+            if store.menuBarGroups.isEmpty {
+                EmptyState(
+                    title: "没有找到系统",
+                    message: "试试系统名、SID 或服务器地址。"
+                )
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(store.menuBarGroups) { group in
+                            GroupHeaderView(
+                                name: group.name,
+                                count: group.systems.count,
+                                collapsed: store.collapsedGroups.contains(group.name)
+                            ) {
+                                if store.collapsedGroups.contains(group.name) {
+                                    store.collapsedGroups.remove(group.name)
+                                } else {
+                                    store.collapsedGroups.insert(group.name)
+                                }
+                            }
+
+                            if !store.collapsedGroups.contains(group.name) {
+                                ForEach(group.systems) { system in
+                                    MenuBarRow(system: system, selected: store.selectedID == system.id)
+                                        .overlay(alignment: .top) {
+                                            if store.dropTargetSystemID == system.id {
+                                                Rectangle()
+                                                    .fill(Theme.accent)
+                                                    .frame(height: 2)
+                                            }
+                                        }
+                                        .help("拖拽调整顺序")
+                                        .onDrag {
+                                            store.draggingSystemID = system.id
+                                            return NSItemProvider(object: system.id as NSString)
+                                        }
+                                        .onDrop(
+                                            of: [.text],
+                                            delegate: MenuBarDropDelegate(target: system, store: store)
+                                        )
+                                        .onTapGesture {
+                                            handleRowClick(system)
+                                        }
+                                        .transaction { transaction in
+                                            transaction.animation = nil
+                                        }
+                                        .contextMenu {
+                                            Button("修改") {
+                                                store.selectedID = system.id
+                                                MenuBarEditWindowController.shared.show(system: system, store: store)
+                                            }
+                                            Button("删除", role: .destructive) {
+                                                store.selectedID = system.id
+                                                store.showDeleteSystemConfirm = false
+                                                store.showMenuDeleteSystemConfirm = true
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.bottom, 6)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text("\(store.systems.count) 个系统")
+                Text("·").foregroundStyle(.secondary.opacity(0.6))
+                Text("\(store.savedCount) 个已保存")
+                Spacer()
+                Button("打开主窗口") {
+                    openMainWindow()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5))
+                .foregroundStyle(Theme.accent)
+
+                Button("退出") {
+                    NSApp.terminate(nil)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 11)
+            .frame(height: 34)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+        }
+        .frame(width: 380, height: 500)
+        .background(Color.clear)
+        .onAppear { searchFocused = true }
+        .alert("删除系统？", isPresented: $store.showMenuDeleteSystemConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                if let selected = store.selectedSystem {
+                    store.deleteSystem(selected)
+                }
+            }
+        } message: {
+            Text("会从 App 列表中移除，并删除加密库中对应密码；不会修改 SAP GUI 配置。")
+        }
+    }
+
+    private func handleRowClick(_ system: SAPSystem) {
+        let now = Date()
+        if store.lastMenuClickID == system.id,
+           let last = store.lastMenuClickTime,
+           now.timeIntervalSince(last) < NSEvent.doubleClickInterval {
+            store.lastMenuClickID = nil
+            store.lastMenuClickTime = nil
+            store.selectedID = system.id
+            launchFromMenuBar(system)
+        } else {
+            store.selectedID = system.id
+            store.lastMenuClickID = system.id
+            store.lastMenuClickTime = now
+        }
+    }
+
+    private func launchFromMenuBar(_ system: SAPSystem) {
+        guard store.hasPassword(for: system) else {
+            store.showToast("请先在主窗口为 \(system.name) 设置密码")
+            openMainWindow()
+            return
+        }
+        store.performLaunch(system)
+    }
+
+    private func openMainWindow() {
+        dismiss()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            if let key = NSApp.keyWindow, key.level != .normal {
+                key.close()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+}
+
+struct MenuBarDropDelegate: DropDelegate {
+    let target: SAPSystem
+    let store: SystemStore
+
+    func dropEntered(info: DropInfo) {
+        store.dropTargetSystemID = target.id
+    }
+
+    func dropExited(info: DropInfo) {
+        if store.dropTargetSystemID == target.id {
+            store.dropTargetSystemID = nil
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let provider = info.itemProviders(for: [.text]).first else {
+            store.draggingSystemID = nil
+            store.dropTargetSystemID = nil
+            return false
+        }
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let id = object as? String else { return }
+            Task { @MainActor in
+                store.moveSystem(id: id, before: target.id)
+                store.draggingSystemID = nil
+                store.dropTargetSystemID = nil
+            }
+        }
+        return true
+    }
+}
+
+struct MenuBarEditView: View {
+    @EnvironmentObject var store: SystemStore
+    let system: SAPSystem
+    var onClose: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                Text("修改系统")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Button {
+                    store.cancelMenuEdit()
+                    onClose()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+
+            Text("\(system.sidClient) · \(system.server)")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+
+            TextField("显示名称", text: $store.menuEditName)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+
+            HStack(spacing: 8) {
+                Text("客户端")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                TextField("默认", text: $store.menuEditClient)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(width: 64)
+            }
+
+            HStack(spacing: 6) {
+                Text("SAProuter")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                TextField("主机（可留空）", text: $store.menuEditRouterHost)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 10.5, design: .monospaced))
+                TextField("3299", text: $store.menuEditRouterPort)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .frame(width: 48)
+            }
+
+            TextField("SAP 用户", text: $store.menuEditUser)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+
+            HStack(spacing: 8) {
+                Text("登录语言")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                TextField("EN", text: $store.menuEditLanguage)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(width: 58)
+            }
+
+            SecureField("新密码（留空不修改）", text: $store.menuEditPassword)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+
+            if let error = store.menuEditError {
+                Text(error)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+
+            HStack {
+                Button("取消") {
+                    store.cancelMenuEdit()
+                    onClose()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                Spacer()
+                Button("保存") {
+                    store.saveMenuEdit()
+                    if store.menuEditError == nil {
+                        onClose()
+                    }
+                }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(store.menuEditUser.isEmpty || store.menuEditLanguage.count != 2)
+            }
+        }
+        .padding(16)
+    }
+}
+
+struct MenuBarRow: View {
+    let system: SAPSystem
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 9) {
+            SIDBadge(sid: system.sid, selected: selected, compact: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(system.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .lineLimit(1)
+                Text("\(system.sidClient) · \(system.server) · \(system.displayUser)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(selected ? Color.white.opacity(0.74) : Color.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            KeyStatusIcon(saved: system.isPasswordSaved, selected: selected, size: 11)
+        }
+        .padding(.horizontal, 13)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .background(selected ? Theme.accent : Color.clear)
+    }
+}
