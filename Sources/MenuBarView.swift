@@ -60,7 +60,7 @@ struct MenuBarView: View {
                 )
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    VStack(spacing: 0) {
                         ForEach(store.menuBarGroups) { group in
                             GroupHeaderView(
                                 name: group.name,
