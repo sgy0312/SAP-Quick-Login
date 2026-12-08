@@ -357,10 +357,11 @@ final class SystemStore: ObservableObject {
     func moveSystem(id: String, before targetID: String) {
         guard id != targetID,
               let sourceIndex = systems.firstIndex(where: { $0.id == id }),
-              let targetIndex = systems.firstIndex(where: { $0.id == targetID }),
-              systems[sourceIndex].group == systems[targetIndex].group else { return }
+              let targetIndex = systems.firstIndex(where: { $0.id == targetID }) else { return }
         let movingDown = sourceIndex < targetIndex
-        let source = systems.remove(at: sourceIndex)
+        let targetGroup = systems[targetIndex].group
+        var source = systems.remove(at: sourceIndex)
+        source.group = targetGroup
         guard let targetAfterRemoval = systems.firstIndex(where: { $0.id == targetID }) else { return }
         let insertion = movingDown ? targetAfterRemoval + 1 : targetAfterRemoval
         systems.insert(source, at: min(insertion, systems.count))
