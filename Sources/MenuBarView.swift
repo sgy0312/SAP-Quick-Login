@@ -375,7 +375,7 @@ struct MenuBarRow: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(selected ? Color.white : Color.primary)
                     .lineLimit(1)
-                Text("\(system.sidClient) · \(system.server) · \(system.displayUser)")
+                Text("\(system.sidClient) · \(system.server) · \(system.displayUser) · \(system.lang)")
                     .font(.system(size: 10.5))
                     .foregroundStyle(selected ? Color.white.opacity(0.74) : Color.secondary)
                     .lineLimit(1)

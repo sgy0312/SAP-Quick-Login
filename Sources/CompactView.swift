@@ -121,7 +121,7 @@ struct CompactRow: View {
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(selected ? Color.white : Color.primary)
                     .lineLimit(1)
-                Text("\(system.sidClient) · \(system.server) · \(system.displayUser)")
+                Text("\(system.sidClient) · \(system.server) · \(system.displayUser) · \(system.lang)")
                     .font(.system(size: 11.5))
                     .foregroundStyle(selected ? Color.white.opacity(0.74) : Color.secondary)
                     .lineLimit(1)
