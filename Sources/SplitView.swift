@@ -34,9 +34,8 @@ struct SplitView: View {
                             ForEach(store.visibleSystems) { system in
                                 SystemTableRow(
                                     system: system,
-                                    selected: store.selectedID == system.id,
-                                    onSelect: { store.selectedID = system.id },
-                                    onLaunch: { store.requestLaunch(system) }
+                                    selected: store.selectedSystemIDs.contains(system.id),
+                                    onSelect: { store.handleMainRowClick(system) }
                                 )
                             }
                         }
@@ -47,6 +46,17 @@ struct SplitView: View {
                 StatusBar(
                     count: store.visibleSystems.count,
                     savedCount: store.visibleSystems.filter(\.isPasswordSaved).count,
+                    selectedCount: store.selectionCount,
+                    onAdd: { store.beginNewSystem() },
+                    onEdit: {
+                        if store.selectionCount > 1 {
+                            store.beginBatchEdit()
+                        } else if let system = store.selectedSystem {
+                            store.manageSelectionID = system.id
+                            store.showManagePasswords = true
+                        }
+                    },
+                    onDelete: { store.showBatchDeleteConfirm = true },
                     onManage: onManage,
                     onReimport: { store.importFromLandscape() }
                 )
@@ -178,7 +188,6 @@ struct SystemTableRow: View {
     let system: SAPSystem
     let selected: Bool
     var onSelect: () -> Void
-    var onLaunch: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
@@ -214,8 +223,7 @@ struct SystemTableRow: View {
         .background(selected ? Theme.accent : Color.clear)
         .onTapGesture {
             onSelect()
-            onLaunch()
         }
-        .help("单击登录 \(system.name)")
+        .help("单击选择，双击登录 \(system.name)")
     }
 }

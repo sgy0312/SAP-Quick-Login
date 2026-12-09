@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import AppKit
 
 @MainActor
 final class SystemStore: ObservableObject {
@@ -10,7 +11,18 @@ final class SystemStore: ObservableObject {
     @Published var searchText: String = "" {
         didSet { ensureSelectionVisible() }
     }
-    @Published var selectedID: String?
+    @Published var selectedSystemIDs: Set<String> = []
+    @Published var selectedID: String? {
+        didSet {
+            if let id = selectedID {
+                if !selectedSystemIDs.contains(id) {
+                    selectedSystemIDs = [id]
+                }
+            } else {
+                selectedSystemIDs = []
+            }
+        }
+    }
     @Published var selectedGroup: String? {
         didSet { ensureSelectionVisible() }
     }
@@ -33,6 +45,14 @@ final class SystemStore: ObservableObject {
     @Published var showDeleteSystemConfirm = false
     @Published var showMenuDeleteSystemConfirm = false
     @Published var showNewSystem = false
+    @Published var showBatchEdit = false
+    @Published var showBatchDeleteConfirm = false
+    @Published var batchGroup = ""
+    @Published var batchClient = ""
+    @Published var batchLanguage = ""
+    @Published var batchRouterHost = ""
+    @Published var batchRouterPort = ""
+    @Published var batchError: String?
 
     @Published var newName = ""
     @Published var newSid = ""
@@ -60,6 +80,8 @@ final class SystemStore: ObservableObject {
     @Published var dropTargetSystemID: String?
     @Published var lastMenuClickID: String?
     @Published var lastMenuClickTime: Date?
+    @Published var lastMainClickID: String?
+    @Published var lastMainClickTime: Date?
 
     static let shared = SystemStore()
 
@@ -130,6 +152,130 @@ final class SystemStore: ObservableObject {
 
     var selectedSystem: SAPSystem? {
         systems.first { $0.id == selectedID }
+    }
+
+    var selectedSystems: [SAPSystem] {
+        systems.filter { selectedSystemIDs.contains($0.id) }
+    }
+
+    var selectionCount: Int { selectedSystemIDs.count }
+
+    func selectSystem(_ system: SAPSystem, modifiers: NSEvent.ModifierFlags = []) {
+        if modifiers.contains(.shift),
+           let anchorID = selectedID,
+           let anchor = visibleSystems.firstIndex(where: { $0.id == anchorID }),
+           let target = visibleSystems.firstIndex(where: { $0.id == system.id }) {
+            let range = anchor <= target ? anchor...target : target...anchor
+            selectedSystemIDs.formUnion(visibleSystems[range].map(\.id))
+            selectedID = system.id
+        } else if modifiers.contains(.command) {
+            if selectedSystemIDs.contains(system.id) {
+                selectedSystemIDs.remove(system.id)
+                if selectedID == system.id {
+                    selectedID = selectedSystemIDs.first
+                }
+            } else {
+                selectedSystemIDs.insert(system.id)
+                selectedID = system.id
+            }
+        } else {
+            selectedSystemIDs = [system.id]
+            selectedID = system.id
+        }
+    }
+
+    func handleMainRowClick(_ system: SAPSystem) {
+        let flags = NSEvent.modifierFlags
+        let now = Date()
+        if flags.intersection([.command, .shift]).isEmpty,
+           lastMainClickID == system.id,
+           let last = lastMainClickTime,
+           now.timeIntervalSince(last) < NSEvent.doubleClickInterval {
+            lastMainClickID = nil
+            lastMainClickTime = nil
+            selectedSystemIDs = [system.id]
+            selectedID = system.id
+            requestLaunch(system)
+        } else {
+            lastMainClickID = system.id
+            lastMainClickTime = now
+            selectSystem(system, modifiers: flags)
+        }
+    }
+
+    func beginBatchEdit() {
+        guard !selectedSystemIDs.isEmpty else { return }
+        batchGroup = ""
+        batchClient = ""
+        batchLanguage = ""
+        batchRouterHost = ""
+        batchRouterPort = ""
+        batchError = nil
+        showBatchEdit = true
+    }
+
+    func applyBatchEdit() {
+        guard !selectedSystemIDs.isEmpty else { return }
+        let group = batchGroup.trimmingCharacters(in: .whitespacesAndNewlines)
+        let client = batchClient.trimmingCharacters(in: .whitespacesAndNewlines)
+        let language = batchLanguage.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let routerHost = batchRouterHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        let routerPort = batchRouterPort.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard client.isEmpty || (client.count == 3 && client.allSatisfy(\.isNumber)) else {
+            batchError = "客户端请填三位数字，或留空表示不修改。"
+            return
+        }
+        guard language.isEmpty || language.count == 2 else {
+            batchError = "登录语言请填两位，例如 EN、ZH，或留空表示不修改。"
+            return
+        }
+        guard routerHost.isEmpty || (!routerPort.isEmpty && routerPort.allSatisfy(\.isNumber)) else {
+            batchError = "SAProuter 端口必须是数字。"
+            return
+        }
+
+        for index in systems.indices where selectedSystemIDs.contains(systems[index].id) {
+            let old = systems[index]
+            var updated = old
+            if !group.isEmpty { updated.group = group }
+            if !client.isEmpty { updated.client = client }
+            if !language.isEmpty { updated.lang = language }
+            if !routerHost.isEmpty {
+                updated.routerHost = routerHost
+                updated.routerPort = routerPort.isEmpty ? "3299" : routerPort
+            }
+            if updated.credentialKey != old.credentialKey {
+                if let password = PasswordVault.shared.password(for: old) {
+                    try? PasswordVault.shared.savePassword(password, for: updated)
+                    PasswordVault.shared.deletePassword(for: old)
+                }
+            }
+            systems[index] = updated
+        }
+        save()
+        refreshPasswordFlags()
+        showBatchEdit = false
+        batchError = nil
+        showToast("已批量修改 \(selectedSystemIDs.count) 个系统")
+    }
+
+    func deleteSelectedSystems() {
+        let ids = selectedSystemIDs
+        guard !ids.isEmpty else { return }
+        for system in systems where ids.contains(system.id) {
+            PasswordVault.shared.deletePassword(for: system)
+        }
+        systems.removeAll { ids.contains($0.id) }
+        selectedSystemIDs = []
+        selectedID = systems.first?.id
+        if let manageSelectionID, ids.contains(manageSelectionID) {
+            self.manageSelectionID = systems.first?.id
+        }
+        save()
+        refreshPasswordFlags()
+        showBatchDeleteConfirm = false
+        showToast("已删除 \(ids.count) 个系统")
     }
 
     func ensureSelectionVisible() {
@@ -296,8 +442,9 @@ final class SystemStore: ObservableObject {
             menuEditingSystem = nil
         }
 
+        selectedSystemIDs.remove(system.id)
         if selectedID == system.id {
-            selectedID = systems.first?.id
+            selectedID = selectedSystemIDs.first ?? systems.first?.id
         }
         if manageSelectionID == system.id {
             manageSelectionID = systems.first?.id

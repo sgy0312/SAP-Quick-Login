@@ -111,40 +111,51 @@ struct SearchBar: View {
 struct StatusBar: View {
     let count: Int
     let savedCount: Int
+    let selectedCount: Int
+    var onAdd: () -> Void
+    var onEdit: () -> Void
+    var onDelete: () -> Void
     var onManage: () -> Void
     var onReimport: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text("\(count) 个系统")
-            Text("·").foregroundStyle(.secondary.opacity(0.6))
-            Text("\(savedCount) 个已保存密码")
-            Spacer(minLength: 8)
-            Button(action: onManage) {
-                Label("管理密码", systemImage: "key")
+        HStack(spacing: 7) {
+            if selectedCount > 1 {
+                Text("已选 \(selectedCount) 个系统")
+            } else {
+                Text("\(count) 个系统")
+                Text("·").foregroundStyle(.secondary.opacity(0.6))
+                Text("\(savedCount) 个已保存密码")
             }
-            .buttonStyle(.plain)
-            .font(.system(size: 11.5))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Color.clear))
+            Spacer(minLength: 4)
 
-            Button(action: onReimport) {
-                Label("重新导入", systemImage: "arrow.clockwise")
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 11.5))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 5)
+            statusButton("新增", icon: "plus", action: onAdd)
+            statusButton("修改", icon: "pencil", action: onEdit)
+                .disabled(selectedCount == 0)
+                .opacity(selectedCount == 0 ? 0.4 : 1)
+            statusButton("删除", icon: "trash", action: onDelete, color: .red)
+                .disabled(selectedCount == 0)
+                .opacity(selectedCount == 0 ? 0.4 : 1)
+            statusButton("管理密码", icon: "key", action: onManage)
+            statusButton("重新导入", icon: "arrow.clockwise", action: onReimport)
         }
-        .font(.system(size: 11.5))
+        .font(.system(size: 10.5))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
         .frame(height: 44)
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.18))
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    private func statusButton(_ title: String, icon: String, action: @escaping () -> Void, color: Color = .primary) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 10.5))
+        .foregroundStyle(color)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
     }
 }
 

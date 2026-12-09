@@ -72,6 +72,14 @@ struct MainWindowView: View {
             ManagePasswordsView()
                 .environmentObject(store)
         }
+        .sheet(isPresented: $store.showNewSystem) {
+            NewSystemView()
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $store.showBatchEdit) {
+            BatchEditView()
+                .environmentObject(store)
+        }
         .sheet(item: $store.passwordPrompt) { system in
             PasswordPromptView(system: system)
                 .environmentObject(store)
@@ -81,6 +89,14 @@ struct MainWindowView: View {
                 ToastView(text: toast)
                     .padding(.bottom, 54)
             }
+        }
+        .alert("删除选中的系统？", isPresented: $store.showBatchDeleteConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                store.deleteSelectedSystems()
+            }
+        } message: {
+            Text("将删除已选的 \(store.selectionCount) 个系统，以及加密库中对应密码；不会修改 SAP GUI 配置。")
         }
         .alert(
             "出错了",
