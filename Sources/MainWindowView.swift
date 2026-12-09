@@ -11,6 +11,14 @@ struct MainWindowView: View {
             GlassShelfBackground(cornerRadius: 18)
             Color(nsColor: .windowBackgroundColor).opacity(0.74)
 
+            VStack(spacing: 0) {
+                Color(nsColor: .windowBackgroundColor).opacity(0.88)
+                    .frame(height: 44)
+                Spacer(minLength: 0)
+            }
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+
             Group {
                 if vault.isUnlocked {
                 VStack(spacing: 0) {
