@@ -66,7 +66,7 @@ struct VaultGateView: View {
             .controlSize(.large)
             .disabled(vault.draftPassword.isEmpty)
 
-            Text("主密码不会保存。忘记主密码只能删除密码库后重新设置。")
+            Text("首次解锁后会自动记住；换机或删除钥匙串后需要重新输入。")
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

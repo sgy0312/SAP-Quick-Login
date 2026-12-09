@@ -59,6 +59,46 @@ final class PasswordVault: ObservableObject {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         self.vaultURL = vaultURL ?? directory.appendingPathComponent("vault.json")
         self.hasVault = FileManager.default.fileExists(atPath: self.vaultURL.path)
+        if self.hasVault {
+            tryAutoUnlock()
+        }
+    }
+
+    private var masterService: String { "com.jt.sapquicklogin.vault" }
+    private var masterAccount: String { "master" }
+
+    private func saveMasterPasswordToKeychain(_ password: String) {
+        guard let data = password.data(using: .utf8) else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: masterService,
+            kSecAttrAccount as String: masterAccount
+        ]
+        SecItemDelete(query as CFDictionary)
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+        SecItemAdd(add as CFDictionary, nil)
+    }
+
+    private func loadMasterPasswordFromKeychain() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: masterService,
+            kSecAttrAccount as String: masterAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data,
+              let password = String(data: data, encoding: .utf8) else { return nil }
+        return password
+    }
+
+    private func tryAutoUnlock() {
+        guard let password = loadMasterPasswordFromKeychain() else { return }
+        try? unlock(password)
     }
 
     func createMasterPassword(_ password: String, confirm: String) throws {
@@ -76,6 +116,7 @@ final class PasswordVault: ObservableObject {
         try persist()
         hasVault = true
         isUnlocked = true
+        saveMasterPasswordToKeychain(password)
         message = nil
         draftPassword = ""
         draftConfirm = ""
@@ -112,6 +153,7 @@ final class PasswordVault: ObservableObject {
         key = derived
         payload = decoded
         isUnlocked = true
+        saveMasterPasswordToKeychain(password)
         message = nil
         draftPassword = ""
     }

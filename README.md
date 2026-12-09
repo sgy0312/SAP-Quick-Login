@@ -27,9 +27,9 @@ macOS 上的 SAP GUI for Java 启动器。系统清单从 `SAPGUILandscape.xml` 
 ## 说明
 
 - 支持 SAProuter：在“管理密码”或菜单栏“修改”里填写 SAProuter 主机和端口（默认 3299）。
-- 密码保存在 `~/Library/Application Support/SAPQuickLogin/vault.json`：PBKDF2-HMAC-SHA256（210,000 次）+ AES-256-GCM，主密码不保存；每次启动需要输入主密码解锁。
+- 密码保存在 `~/Library/Application Support/SAPQuickLogin/vault.json`：PBKDF2-HMAC-SHA256（210,000 次）+ AES-256-GCM。主密码首次输入后会存入 macOS 钥匙串，之后自动解锁；换机或删除钥匙串条目后需要重新输入。
 - 密码不会写入 `systems.json`，也不会出现在 Swift 代码或 App 包中。
 - 第一次创建密码库时，会把旧钥匙串里的密码迁移到加密库并删除对应钥匙串条目。
-- 忘记主密码只能删除 `vault.json` 后重新创建；删除会丢失其中保存的所有密码。
+- 如果钥匙串条目丢失且忘记主密码，只能删除 `vault.json` 后重新创建；删除会丢失其中保存的所有密码。
 - `.sapc` 是按 SAP GUI 8.10 的未公开 `pass=` 参数生成，SAP 大版本升级后建议回归一次。
 - 密码含 `&` 时无法用 `.sapc` 方式，App 会提示改用其他方式。
