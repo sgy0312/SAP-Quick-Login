@@ -138,6 +138,9 @@ struct CompactRow: View {
         .onTapGesture {
             onSelect()
         }
+        .contextMenu {
+            ConnectionCopyActions(system: system)
+        }
         .help("单击选择，双击登录 \(system.name)")
     }
 }

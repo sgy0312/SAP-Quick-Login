@@ -101,6 +101,8 @@ struct MenuBarView: View {
                                             transaction.animation = nil
                                         }
                                         .contextMenu {
+                                            ConnectionCopyActions(system: system)
+                                            Divider()
                                             Button("修改") {
                                                 store.selectedID = system.id
                                                 MenuBarEditWindowController.shared.show(system: system, store: store)
@@ -120,9 +122,13 @@ struct MenuBarView: View {
             }
 
             HStack(spacing: 8) {
-                Text("\(store.systems.count) 个系统")
-                Text("·").foregroundStyle(.secondary.opacity(0.6))
-                Text("\(store.savedCount) 个已保存")
+                if let toast = store.toast {
+                    Text(toast).lineLimit(1)
+                } else {
+                    Text("\(store.systems.count) 个系统")
+                    Text("·").foregroundStyle(.secondary.opacity(0.6))
+                    Text("\(store.savedCount) 个已保存")
+                }
                 Spacer()
                 Button("打开主窗口") {
                     openMainWindow()

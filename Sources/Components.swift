@@ -213,6 +213,29 @@ struct EmptyState: View {
     }
 }
 
+struct ConnectionCopyActions: View {
+    @EnvironmentObject private var store: SystemStore
+    let system: SAPSystem
+
+    var body: some View {
+        Button("复制连接信息") {
+            guard let current = store.systems.first(where: { $0.id == system.id }) else { return }
+            let copied = ConnectionClipboard.shared.copyConnection(current)
+            store.showToast(copied ? "已复制连接信息" : "无法复制连接信息")
+        }
+        Button("复制密码") {
+            guard let current = store.systems.first(where: { $0.id == system.id }),
+                  let password = PasswordVault.shared.password(for: current) else {
+                store.showToast("此条目没有可复制的密码")
+                return
+            }
+            let copied = ConnectionClipboard.shared.copyPassword(password)
+            store.showToast(copied ? "已复制密码，30 秒后清除" : "无法复制密码")
+        }
+        .disabled(!system.isPasswordSaved)
+    }
+}
+
 struct ToastView: View {
     let text: String
 
