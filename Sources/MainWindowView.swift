@@ -80,6 +80,12 @@ struct MainWindowView: View {
             BatchEditView()
                 .environmentObject(store)
         }
+        .sheet(isPresented: $store.showMCPPreview) {
+            if let system = store.mcpSystem {
+                MCPPreviewView(system: system)
+                    .environmentObject(store)
+            }
+        }
         .sheet(item: $store.passwordPrompt) { system in
             PasswordPromptView(system: system)
                 .environmentObject(store)

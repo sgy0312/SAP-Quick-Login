@@ -20,6 +20,7 @@ final class SystemStore: ObservableObject {
     @Published var colUser: CGFloat = 52
     @Published var colLanguage: CGFloat = 28
     @Published var colPassword: CGFloat = 28
+    @Published var colMCP: CGFloat = 34
     @Published var columnOrder: [SystemSortColumn] = [.name, .sid, .client, .server, .user, .language, .password] {
         didSet {
             UserDefaults.standard.set(columnOrder.map(\.rawValue), forKey: "columnOrder")
@@ -97,6 +98,10 @@ final class SystemStore: ObservableObject {
     @Published var lastMainClickID: String?
     @Published var lastMainClickTime: Date?
     @Published var hoveredRowID: String?
+    @Published var mcpSystem: SAPSystem?
+    @Published var mcpGenerated: GeneratedMCPConfig?
+    @Published var showMCPPreview = false
+    @Published var mcpError: String?
 
     static let shared = SystemStore()
 
@@ -241,7 +246,7 @@ final class SystemStore: ObservableObject {
     }
 
     var tableWidth: CGFloat {
-        16 + 18 + columnOrder.reduce(0) { $0 + columnWidth($1) } + CGFloat(1 + columnOrder.count) * 8 + 28
+        16 + 18 + columnOrder.reduce(0) { $0 + columnWidth($1) } + colMCP + CGFloat(2 + columnOrder.count) * 8 + 28
     }
 
     var selectedSystem: SAPSystem? {
@@ -306,6 +311,19 @@ final class SystemStore: ObservableObject {
             lastMainClickID = system.id
             lastMainClickTime = now
             selectSystem(system, modifiers: flags)
+        }
+    }
+
+    func beginMCPPreview(for system: SAPSystem) {
+        mcpSystem = system
+        mcpError = nil
+        do {
+            mcpGenerated = try MCPGenerator.generate(for: system)
+            showMCPPreview = true
+        } catch {
+            mcpGenerated = nil
+            mcpError = error.localizedDescription
+            errorMessage = error.localizedDescription
         }
     }
 

@@ -28,6 +28,7 @@ macOS 上的 SAP GUI for Java 启动器。系统清单从 `SAPGUILandscape.xml` 
 - 每个“系统 + 客户端 + 用户”组合在加密密码库中有独立条目；切换 client 时可以分别设置账号和密码。
 - “登录语言”在“管理密码”里按系统设置，填两位 SAP 语言代码（EN、ZH、DE 等），会写入连接串的 `lang=`。
 - 主窗口底部可以直接“新增 / 修改 / 删除”：单选修改打开管理密码，多选修改打开批量修改（工作区、客户端、登录语言、SAProuter）。
+- 每行末尾的“MCP”按钮会按规则生成 DSH ABAP MCP 的 systems JSON 和 profile 片段：默认 ADT `44300 + 实例号`，有 SAProuter 时生成 RFC 配置；密码使用 `${env:SAP_QL_PASSWORD}`，不会写进配置文件。生成结果可复制或保存到 `~/.abap-adt-mcp/quicklogin/`。
 - “管理密码”里可以新增系统，修改显示名称、客户端、SAProuter、SAP 用户、登录语言，更新/移除密码，删除系统条目，或重新从 SAP GUI 导入系统清单。
 
 ## 说明

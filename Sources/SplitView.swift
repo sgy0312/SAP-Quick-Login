@@ -186,6 +186,9 @@ struct TableHeader: View {
                     }
                     .onDrop(of: [.text], delegate: ColumnDropDelegate(target: column, store: store))
             }
+
+            Text("MCP")
+                .frame(width: store.colMCP, alignment: .center)
         }
         .font(.system(size: 9.5, weight: .semibold))
         .foregroundStyle(.secondary)
@@ -334,6 +337,23 @@ struct SystemTableRow: View {
             ForEach(store.columnOrder) { column in
                 columnCell(column)
             }
+
+            Button {
+                store.beginMCPPreview(for: system)
+            } label: {
+                Text("MCP")
+                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(selected ? Color.white.opacity(0.9) : Theme.accent)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(selected ? Color.white.opacity(0.16) : Theme.accent.opacity(0.10))
+                    )
+            }
+            .buttonStyle(.plain)
+            .frame(width: store.colMCP)
+            .help("生成 DSH MCP 配置")
         }
         .padding(.horizontal, 14)
         .frame(width: store.tableWidth, alignment: .leading)
