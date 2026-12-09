@@ -43,17 +43,13 @@ struct MainWindowView: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(Color.white.opacity(0.45), lineWidth: 1)
         )
-        .frame(
-            minWidth: store.layout == .compact ? 560 : 720,
-            minHeight: store.layout == .compact ? 660 : 620
-        )
+        .frame(minWidth: 600, minHeight: 480)
         .background(Color.clear)
         .background(
             WindowAccessor { resolvedWindow in
                 guard let resolvedWindow else { return }
                 DispatchQueue.main.async {
                     configureWindow(resolvedWindow)
-                    applyWindowSize(resolvedWindow)
                 }
             }
         )
@@ -62,7 +58,6 @@ struct MainWindowView: View {
                 searchFocused = true
                 if let window = NSApp.keyWindow {
                     configureWindow(window)
-                    applyWindowSize(window)
                 }
             }
         }
@@ -70,7 +65,6 @@ struct MainWindowView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 if let window = NSApp.keyWindow {
                     configureWindow(window)
-                    applyWindowSize(window)
                 }
             }
         }
@@ -102,19 +96,12 @@ struct MainWindowView: View {
     }
 
     private func configureWindow(_ window: NSWindow) {
+        window.styleMask.insert(.resizable)
+        window.contentMinSize = NSSize(width: 600, height: 480)
+        window.setFrameAutosaveName("SAPQuickLoginMain")
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
         window.titlebarAppearsTransparent = true
-    }
-
-    private func applyWindowSize(_ window: NSWindow) {
-        let size = store.layout == .compact
-            ? NSSize(width: 560, height: 660)
-            : NSSize(width: 720, height: 620)
-        let current = window.contentView?.bounds.size ?? .zero
-        guard abs(current.width - size.width) > 1 || abs(current.height - size.height) > 1 else { return }
-        window.setContentSize(size)
-        window.center()
     }
 }

@@ -29,6 +29,7 @@ struct SAPQuickLoginApp: App {
                 .environmentObject(store)
         }
         .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentMinSize)
         .defaultSize(width: 720, height: 620)
         .defaultLaunchBehavior(.suppressed)
         .commands {

@@ -14,6 +14,7 @@ macOS 上的 SAP GUI for Java 启动器。系统清单从 `SAPGUILandscape.xml` 
 - 双击 `SAP 快捷登录.app`，首次启动会从 `~/Library/Preferences/SAP/SAPGUILandscape.xml` 导入系统清单。
 - 保留上一版的 SAP GUI 双栏列表结构；背景使用系统玻璃材质，列表、侧栏和底部栏为半透明层。
 - 标题栏可切换“紧凑单列 / SAP GUI 双栏”。
+- 主窗口可拖拽边缘自由调整大小，最小 600×480，窗口尺寸会记住。
 - 应用图标使用 SAP 图标；菜单栏使用简洁的钥匙图标。
 - 点某个系统 → 如未保存密码会提示输入；密码保存到本机加密密码库。
 - 主窗口单击系统直接启动 SAP GUI for Java；搜索筛选后按回车登录当前选中项。
