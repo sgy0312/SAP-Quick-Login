@@ -21,25 +21,34 @@ struct SplitView: View {
                 .padding(.top, 10)
                 .padding(.bottom, 8)
 
-                TableHeader()
+                GeometryReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        VStack(spacing: 0) {
+                            TableHeader()
 
-                if store.visibleSystems.isEmpty {
-                    EmptyState(
-                        title: "这个工作区没有系统",
-                        message: "换一个工作区，或点底部“重新导入”从 SAP GUI 同步。"
-                    )
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(store.visibleSystems) { system in
-                                SystemTableRow(
-                                    system: system,
-                                    selected: store.selectedSystemIDs.contains(system.id),
-                                    onSelect: { store.handleMainRowClick(system) }
+                            if store.visibleSystems.isEmpty {
+                                EmptyState(
+                                    title: "这个工作区没有系统",
+                                    message: "换一个工作区，或点底部“重新导入”从 SAP GUI 同步。"
                                 )
+                                .frame(width: store.tableWidth, height: max(0, proxy.size.height - 24))
+                            } else {
+                                ScrollView {
+                                    LazyVStack(spacing: 0) {
+                                        ForEach(store.visibleSystems) { system in
+                                            SystemTableRow(
+                                                system: system,
+                                                selected: store.selectedSystemIDs.contains(system.id),
+                                                onSelect: { store.handleMainRowClick(system) }
+                                            )
+                                        }
+                                    }
+                                    .padding(.bottom, 8)
+                                }
+                                .frame(height: max(0, proxy.size.height - 24))
                             }
                         }
-                        .padding(.bottom, 8)
+                        .frame(width: store.tableWidth, height: proxy.size.height, alignment: .topLeading)
                     }
                 }
 
@@ -169,26 +178,35 @@ struct TableHeader: View {
                 .frame(width: 16)
             Color.clear
                 .frame(width: 18)
-            headerButton("系统", column: .name)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            headerButton("SID", column: .sid)
-                .frame(width: 34, alignment: .leading)
-            headerButton("客户端", column: .client)
-                .frame(width: 38, alignment: .leading)
-            headerButton("服务器", column: .server)
-                .frame(width: 100, alignment: .leading)
-            headerButton("用户", column: .user)
-                .frame(width: 52, alignment: .leading)
-            headerButton("语言", column: .language)
-                .frame(width: 28, alignment: .leading)
-            headerButton("密码", column: .password)
-                .frame(width: 28, alignment: .center)
+            headerCell("系统", column: .name, width: $store.colSystem, minWidth: 80)
+            headerCell("SID", column: .sid, width: $store.colSID, minWidth: 24)
+            headerCell("客户端", column: .client, width: $store.colClient, minWidth: 30)
+            headerCell("服务器", column: .server, width: $store.colServer, minWidth: 50)
+            headerCell("用户", column: .user, width: $store.colUser, minWidth: 30)
+            headerCell("语言", column: .language, width: $store.colLanguage, minWidth: 24)
+            headerCell("密码", column: .password, width: $store.colPassword, minWidth: 24, alignment: .center)
         }
         .font(.system(size: 9.5, weight: .semibold))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
-        .frame(height: 24)
+        .frame(width: store.tableWidth, height: 24, alignment: .leading)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    private func headerCell(
+        _ title: String,
+        column: SystemSortColumn,
+        width: Binding<CGFloat>,
+        minWidth: CGFloat,
+        alignment: Alignment = .leading
+    ) -> some View {
+        headerButton(title, column: column)
+            .frame(width: width.wrappedValue, alignment: alignment)
+            .overlay(alignment: .trailing) {
+                ColumnResizeHandle(width: width, minWidth: minWidth)
+                    .offset(x: 4)
+            }
+            .zIndex(1)
     }
 
     private func headerButton(_ title: String, column: SystemSortColumn) -> some View {
@@ -207,7 +225,31 @@ struct TableHeader: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(store.sortColumn == column ? Theme.accent : Color.secondary)
-        .help("按\(title)排序")
+        .help("按\(title)排序；拖动分隔线调整列宽")
+    }
+}
+
+struct ColumnResizeHandle: View {
+    @Binding var width: CGFloat
+    let minWidth: CGFloat
+    @GestureState private var startWidth: CGFloat?
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.secondary.opacity(0.16))
+            .frame(width: 1)
+            .frame(width: 8)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .updating($startWidth) { _, state, _ in
+                        if state == nil { state = width }
+                    }
+                    .onChanged { value in
+                        guard let startWidth else { return }
+                        width = max(minWidth, startWidth + value.translation.width)
+                    }
+            )
     }
 }
 
@@ -249,33 +291,34 @@ struct SystemTableRow: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(selected ? Color.white : Color.primary)
                 .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: store.colSystem, alignment: .leading)
             Text(system.sid)
                 .font(.system(size: 9.5, design: .monospaced))
                 .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
-                .frame(width: 34, alignment: .leading)
+                .frame(width: store.colSID, alignment: .leading)
             Text(system.clientLabel)
                 .font(.system(size: 10.5))
                 .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
-                .frame(width: 38, alignment: .leading)
+                .frame(width: store.colClient, alignment: .leading)
             Text(system.server)
                 .font(.system(size: 10.5))
                 .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
                 .lineLimit(1)
-                .frame(width: 100, alignment: .leading)
+                .frame(width: store.colServer, alignment: .leading)
             Text(system.displayUser)
                 .font(.system(size: 10.5))
                 .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
                 .lineLimit(1)
-                .frame(width: 52, alignment: .leading)
+                .frame(width: store.colUser, alignment: .leading)
             Text(system.lang)
                 .font(.system(size: 9.5, design: .monospaced))
                 .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
-                .frame(width: 28, alignment: .leading)
+                .frame(width: store.colLanguage, alignment: .leading)
             KeyStatusIcon(saved: system.isPasswordSaved, selected: selected, size: 11)
-                .frame(width: 28)
+                .frame(width: store.colPassword)
         }
         .padding(.horizontal, 14)
+        .frame(width: store.tableWidth, alignment: .leading)
         .frame(minHeight: 40)
         .contentShape(Rectangle())
         .background(selected ? Theme.accent : Color.clear)

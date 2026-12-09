@@ -13,6 +13,13 @@ final class SystemStore: ObservableObject {
     }
     @Published var sortColumn: SystemSortColumn?
     @Published var sortAscending = true
+    @Published var colSystem: CGFloat = 123
+    @Published var colSID: CGFloat = 34
+    @Published var colClient: CGFloat = 38
+    @Published var colServer: CGFloat = 100
+    @Published var colUser: CGFloat = 52
+    @Published var colLanguage: CGFloat = 28
+    @Published var colPassword: CGFloat = 28
     @Published var selectedSystemIDs: Set<String> = []
     @Published var selectedID: String? {
         didSet {
@@ -186,6 +193,10 @@ final class SystemStore: ObservableObject {
 
     var savedCount: Int {
         systems.filter(\.isPasswordSaved).count
+    }
+
+    var tableWidth: CGFloat {
+        16 + 18 + colSystem + colSID + colClient + colServer + colUser + colLanguage + colPassword + 8 * 8 + 28
     }
 
     var selectedSystem: SAPSystem? {
