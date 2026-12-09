@@ -1,6 +1,6 @@
 import Foundation
 
-enum SystemSortColumn: String, CaseIterable {
+enum SystemSortColumn: String, CaseIterable, Identifiable {
     case name
     case sid
     case client
@@ -8,6 +8,8 @@ enum SystemSortColumn: String, CaseIterable {
     case user
     case language
     case password
+
+    var id: String { rawValue }
 }
 
 enum AppLayout: String, Codable, CaseIterable, Identifiable {

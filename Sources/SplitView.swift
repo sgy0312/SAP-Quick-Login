@@ -178,13 +178,14 @@ struct TableHeader: View {
                 .frame(width: 16)
             Color.clear
                 .frame(width: 18)
-            headerCell("系统", column: .name, width: $store.colSystem, minWidth: 80)
-            headerCell("SID", column: .sid, width: $store.colSID, minWidth: 24)
-            headerCell("客户端", column: .client, width: $store.colClient, minWidth: 30)
-            headerCell("服务器", column: .server, width: $store.colServer, minWidth: 50)
-            headerCell("用户", column: .user, width: $store.colUser, minWidth: 30)
-            headerCell("语言", column: .language, width: $store.colLanguage, minWidth: 24)
-            headerCell("密码", column: .password, width: $store.colPassword, minWidth: 24, alignment: .center)
+
+            ForEach(store.columnOrder) { column in
+                headerCell(column)
+                    .onDrag {
+                        NSItemProvider(object: column.rawValue as NSString)
+                    }
+                    .onDrop(of: [.text], delegate: ColumnDropDelegate(target: column, store: store))
+            }
         }
         .font(.system(size: 9.5, weight: .semibold))
         .foregroundStyle(.secondary)
@@ -193,17 +194,15 @@ struct TableHeader: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
-    private func headerCell(
-        _ title: String,
-        column: SystemSortColumn,
-        width: Binding<CGFloat>,
-        minWidth: CGFloat,
-        alignment: Alignment = .leading
-    ) -> some View {
-        headerButton(title, column: column)
-            .frame(width: width.wrappedValue, alignment: alignment)
+    private func headerCell(_ column: SystemSortColumn) -> some View {
+        let width = Binding(
+            get: { store.columnWidth(column) },
+            set: { store.setColumnWidth($0, for: column) }
+        )
+        return headerButton(title(for: column), column: column)
+            .frame(width: width.wrappedValue, alignment: column == .password ? .center : .leading)
             .overlay(alignment: .trailing) {
-                ColumnResizeHandle(width: width, minWidth: minWidth)
+                ColumnResizeHandle(width: width, minWidth: minWidth(for: column))
                     .offset(x: 4)
             }
             .zIndex(1)
@@ -225,7 +224,52 @@ struct TableHeader: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(store.sortColumn == column ? Theme.accent : Color.secondary)
-        .help("按\(title)排序；拖动分隔线调整列宽")
+        .help("点击按\(title)排序；拖动列名调整顺序；拖动分隔线调整宽度")
+    }
+
+    private func title(for column: SystemSortColumn) -> String {
+        switch column {
+        case .name: return "系统"
+        case .sid: return "SID"
+        case .client: return "客户端"
+        case .server: return "服务器"
+        case .user: return "用户"
+        case .language: return "语言"
+        case .password: return "密码"
+        }
+    }
+
+    private func minWidth(for column: SystemSortColumn) -> CGFloat {
+        switch column {
+        case .name: return 80
+        case .sid: return 24
+        case .client: return 30
+        case .server: return 50
+        case .user: return 30
+        case .language: return 24
+        case .password: return 24
+        }
+    }
+}
+
+struct ColumnDropDelegate: DropDelegate {
+    let target: SystemSortColumn
+    let store: SystemStore
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let provider = info.itemProviders(for: [.text]).first else { return false }
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let raw = object as? String,
+                  let column = SystemSortColumn(rawValue: raw) else { return }
+            Task { @MainActor in
+                store.moveColumn(column, after: target)
+            }
+        }
+        return true
     }
 }
 
@@ -287,35 +331,9 @@ struct SystemTableRow: View {
                 Color.clear.frame(width: 18)
             }
 
-            Text(system.name)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(selected ? Color.white : Color.primary)
-                .lineLimit(1)
-                .frame(width: store.colSystem, alignment: .leading)
-            Text(system.sid)
-                .font(.system(size: 9.5, design: .monospaced))
-                .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
-                .frame(width: store.colSID, alignment: .leading)
-            Text(system.clientLabel)
-                .font(.system(size: 10.5))
-                .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
-                .frame(width: store.colClient, alignment: .leading)
-            Text(system.server)
-                .font(.system(size: 10.5))
-                .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
-                .lineLimit(1)
-                .frame(width: store.colServer, alignment: .leading)
-            Text(system.displayUser)
-                .font(.system(size: 10.5))
-                .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
-                .lineLimit(1)
-                .frame(width: store.colUser, alignment: .leading)
-            Text(system.lang)
-                .font(.system(size: 9.5, design: .monospaced))
-                .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
-                .frame(width: store.colLanguage, alignment: .leading)
-            KeyStatusIcon(saved: system.isPasswordSaved, selected: selected, size: 11)
-                .frame(width: store.colPassword)
+            ForEach(store.columnOrder) { column in
+                columnCell(column)
+            }
         }
         .padding(.horizontal, 14)
         .frame(width: store.tableWidth, alignment: .leading)
@@ -329,5 +347,50 @@ struct SystemTableRow: View {
             onSelect()
         }
         .help("单击选择，双击登录 \(system.name)")
+    }
+
+    @ViewBuilder
+    private func columnCell(_ column: SystemSortColumn) -> some View {
+        let textColor = selected ? Color.white : Color.primary
+        let secondaryColor = selected ? Color.white.opacity(0.76) : Color.secondary
+
+        switch column {
+        case .name:
+            Text(system.name)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(textColor)
+                .lineLimit(1)
+                .frame(width: store.columnWidth(.name), alignment: .leading)
+        case .sid:
+            Text(system.sid)
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(secondaryColor)
+                .frame(width: store.columnWidth(.sid), alignment: .leading)
+        case .client:
+            Text(system.clientLabel)
+                .font(.system(size: 10.5))
+                .foregroundStyle(secondaryColor)
+                .frame(width: store.columnWidth(.client), alignment: .leading)
+        case .server:
+            Text(system.server)
+                .font(.system(size: 10.5))
+                .foregroundStyle(secondaryColor)
+                .lineLimit(1)
+                .frame(width: store.columnWidth(.server), alignment: .leading)
+        case .user:
+            Text(system.displayUser)
+                .font(.system(size: 10.5))
+                .foregroundStyle(secondaryColor)
+                .lineLimit(1)
+                .frame(width: store.columnWidth(.user), alignment: .leading)
+        case .language:
+            Text(system.lang)
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundStyle(secondaryColor)
+                .frame(width: store.columnWidth(.language), alignment: .leading)
+        case .password:
+            KeyStatusIcon(saved: system.isPasswordSaved, selected: selected, size: 11)
+                .frame(width: store.columnWidth(.password))
+        }
     }
 }

@@ -20,6 +20,11 @@ final class SystemStore: ObservableObject {
     @Published var colUser: CGFloat = 52
     @Published var colLanguage: CGFloat = 28
     @Published var colPassword: CGFloat = 28
+    @Published var columnOrder: [SystemSortColumn] = [.name, .sid, .client, .server, .user, .language, .password] {
+        didSet {
+            UserDefaults.standard.set(columnOrder.map(\.rawValue), forKey: "columnOrder")
+        }
+    }
     @Published var selectedSystemIDs: Set<String> = []
     @Published var selectedID: String? {
         didSet {
@@ -109,6 +114,14 @@ final class SystemStore: ObservableObject {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         storeURL = directory.appendingPathComponent("systems.json")
 
+        if let saved = UserDefaults.standard.stringArray(forKey: "columnOrder") {
+            let parsed = saved.compactMap(SystemSortColumn.init(rawValue:))
+            if parsed.count == SystemSortColumn.allCases.count,
+               Set(parsed).count == parsed.count {
+                columnOrder = parsed
+            }
+        }
+
         load()
     }
 
@@ -195,8 +208,40 @@ final class SystemStore: ObservableObject {
         systems.filter(\.isPasswordSaved).count
     }
 
+    func columnWidth(_ column: SystemSortColumn) -> CGFloat {
+        switch column {
+        case .name: return colSystem
+        case .sid: return colSID
+        case .client: return colClient
+        case .server: return colServer
+        case .user: return colUser
+        case .language: return colLanguage
+        case .password: return colPassword
+        }
+    }
+
+    func setColumnWidth(_ width: CGFloat, for column: SystemSortColumn) {
+        switch column {
+        case .name: colSystem = width
+        case .sid: colSID = width
+        case .client: colClient = width
+        case .server: colServer = width
+        case .user: colUser = width
+        case .language: colLanguage = width
+        case .password: colPassword = width
+        }
+    }
+
+    func moveColumn(_ source: SystemSortColumn, after target: SystemSortColumn) {
+        guard source != target,
+              let sourceIndex = columnOrder.firstIndex(of: source) else { return }
+        let column = columnOrder.remove(at: sourceIndex)
+        let targetIndex = columnOrder.firstIndex(of: target) ?? columnOrder.count - 1
+        columnOrder.insert(column, at: min(targetIndex + 1, columnOrder.count))
+    }
+
     var tableWidth: CGFloat {
-        16 + 18 + colSystem + colSID + colClient + colServer + colUser + colLanguage + colPassword + 8 * 8 + 28
+        16 + 18 + columnOrder.reduce(0) { $0 + columnWidth($1) } + CGFloat(1 + columnOrder.count) * 8 + 28
     }
 
     var selectedSystem: SAPSystem? {
