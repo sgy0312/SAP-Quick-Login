@@ -195,11 +195,13 @@ struct TableHeader: View {
         Button {
             store.toggleSort(column)
         } label: {
-            HStack(spacing: 2) {
+            HStack(spacing: 1) {
                 Text(title)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 if store.sortColumn == column {
-                    Image(systemName: store.sortAscending ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 7, weight: .bold))
+                    Image(systemName: store.sortAscending ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
+                        .font(.system(size: 5, weight: .bold))
                 }
             }
         }
