@@ -163,6 +163,8 @@ struct SidebarItem: View {
 struct TableHeader: View {
     var body: some View {
         HStack(spacing: 8) {
+            Color.clear
+                .frame(width: 16)
             Text("系统")
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("SID")
@@ -185,12 +187,24 @@ struct TableHeader: View {
 }
 
 struct SystemTableRow: View {
+    @EnvironmentObject var store: SystemStore
     let system: SAPSystem
     let selected: Bool
     var onSelect: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
+            Button {
+                store.toggleSelection(system)
+            } label: {
+                Image(systemName: selected ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(selected ? Color.white : Color.secondary.opacity(0.65))
+            }
+            .buttonStyle(.plain)
+            .frame(width: 16)
+            .help(selected ? "取消选择" : "选择")
+
             Text(system.name)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(selected ? Color.white : Color.primary)
@@ -214,6 +228,21 @@ struct SystemTableRow: View {
                 .foregroundStyle(selected ? Color.white.opacity(0.76) : Color.secondary)
                 .lineLimit(1)
                 .frame(width: 58, alignment: .leading)
+            if store.hoveredRowID == system.id {
+                Button {
+                    MenuBarEditWindowController.shared.show(system: system, store: store)
+                } label: {
+                    Image(systemName: "pencil")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(selected ? Color.white.opacity(0.9) : Color.secondary)
+                }
+                .buttonStyle(.plain)
+                .frame(width: 18)
+                .help("修改 \(system.name)")
+            } else {
+                Color.clear.frame(width: 18)
+            }
+
             KeyStatusIcon(saved: system.isPasswordSaved, selected: selected, size: 11)
                 .frame(width: 32)
         }
@@ -221,6 +250,9 @@ struct SystemTableRow: View {
         .frame(minHeight: 40)
         .contentShape(Rectangle())
         .background(selected ? Theme.accent : Color.clear)
+        .onHover { hovering in
+            store.hoveredRowID = hovering ? system.id : (store.hoveredRowID == system.id ? nil : store.hoveredRowID)
+        }
         .onTapGesture {
             onSelect()
         }

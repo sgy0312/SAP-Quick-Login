@@ -82,6 +82,7 @@ final class SystemStore: ObservableObject {
     @Published var lastMenuClickTime: Date?
     @Published var lastMainClickID: String?
     @Published var lastMainClickTime: Date?
+    @Published var hoveredRowID: String?
 
     static let shared = SystemStore()
 
@@ -180,6 +181,18 @@ final class SystemStore: ObservableObject {
             }
         } else {
             selectedSystemIDs = [system.id]
+            selectedID = system.id
+        }
+    }
+
+    func toggleSelection(_ system: SAPSystem) {
+        if selectedSystemIDs.contains(system.id) {
+            selectedSystemIDs.remove(system.id)
+            if selectedID == system.id {
+                selectedID = selectedSystemIDs.first
+            }
+        } else {
+            selectedSystemIDs.insert(system.id)
             selectedID = system.id
         }
     }
