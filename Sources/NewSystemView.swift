@@ -49,9 +49,14 @@ struct NewSystemView: View {
                 field("端口", $store.newRouterPort, placeholder: "3299", width: 70)
             }
 
-            SecureField("SAP 密码（可留空，稍后在管理密码里设置）", text: $store.newPassword)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("SAP 密码（可留空，稍后在管理密码里设置）")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                SecureField("", text: $store.newPassword)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+            }
 
             if let error = store.newError {
                 Text(error)

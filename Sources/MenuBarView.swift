@@ -327,9 +327,14 @@ struct MenuBarEditView: View {
                     .frame(width: 58)
             }
 
-            SecureField("新密码（留空不修改）", text: $store.menuEditPassword)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("新密码（留空不修改）")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                SecureField("", text: $store.menuEditPassword)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+            }
 
             if let error = store.menuEditError {
                 Text(error)
