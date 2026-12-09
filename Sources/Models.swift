@@ -1,5 +1,15 @@
 import Foundation
 
+enum SystemSortColumn: String, CaseIterable {
+    case name
+    case sid
+    case client
+    case server
+    case user
+    case language
+    case password
+}
+
 enum AppLayout: String, Codable, CaseIterable, Identifiable {
     case compact
     case split

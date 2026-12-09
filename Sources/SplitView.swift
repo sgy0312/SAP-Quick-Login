@@ -161,25 +161,27 @@ struct SidebarItem: View {
 }
 
 struct TableHeader: View {
+    @EnvironmentObject var store: SystemStore
+
     var body: some View {
         HStack(spacing: 8) {
             Color.clear
                 .frame(width: 16)
             Color.clear
                 .frame(width: 18)
-            Text("系统")
+            headerButton("系统", column: .name)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text("SID")
+            headerButton("SID", column: .sid)
                 .frame(width: 34, alignment: .leading)
-            Text("客户端")
+            headerButton("客户端", column: .client)
                 .frame(width: 38, alignment: .leading)
-            Text("服务器")
+            headerButton("服务器", column: .server)
                 .frame(width: 100, alignment: .leading)
-            Text("用户")
+            headerButton("用户", column: .user)
                 .frame(width: 52, alignment: .leading)
-            Text("语言")
+            headerButton("语言", column: .language)
                 .frame(width: 28, alignment: .leading)
-            Text("密码")
+            headerButton("密码", column: .password)
                 .frame(width: 28, alignment: .center)
         }
         .font(.system(size: 9.5, weight: .semibold))
@@ -187,6 +189,23 @@ struct TableHeader: View {
         .padding(.horizontal, 14)
         .frame(height: 24)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    private func headerButton(_ title: String, column: SystemSortColumn) -> some View {
+        Button {
+            store.toggleSort(column)
+        } label: {
+            HStack(spacing: 2) {
+                Text(title)
+                if store.sortColumn == column {
+                    Image(systemName: store.sortAscending ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 7, weight: .bold))
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(store.sortColumn == column ? Theme.accent : Color.secondary)
+        .help("按\(title)排序")
     }
 }
 

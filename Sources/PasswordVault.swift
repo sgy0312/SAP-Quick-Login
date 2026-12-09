@@ -98,7 +98,7 @@ final class PasswordVault: ObservableObject {
 
     private func tryAutoUnlock() {
         guard let password = loadMasterPasswordFromKeychain() else { return }
-        try? unlock(password)
+        try? unlock(password, saveMaster: false)
     }
 
     func createMasterPassword(_ password: String, confirm: String) throws {
@@ -122,7 +122,7 @@ final class PasswordVault: ObservableObject {
         draftConfirm = ""
     }
 
-    func unlock(_ password: String) throws {
+    func unlock(_ password: String, saveMaster: Bool = true) throws {
         guard hasVault else { throw VaultError.notCreated }
 
         let data = try Data(contentsOf: vaultURL)
@@ -153,7 +153,9 @@ final class PasswordVault: ObservableObject {
         key = derived
         payload = decoded
         isUnlocked = true
-        saveMasterPasswordToKeychain(password)
+        if saveMaster {
+            saveMasterPasswordToKeychain(password)
+        }
         message = nil
         draftPassword = ""
     }

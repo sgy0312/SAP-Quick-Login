@@ -11,6 +11,8 @@ final class SystemStore: ObservableObject {
     @Published var searchText: String = "" {
         didSet { ensureSelectionVisible() }
     }
+    @Published var sortColumn: SystemSortColumn?
+    @Published var sortAscending = true
     @Published var selectedSystemIDs: Set<String> = []
     @Published var selectedID: String? {
         didSet {
@@ -117,10 +119,45 @@ final class SystemStore: ObservableObject {
     var visibleSystems: [SAPSystem] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let groupFilter = layout == .split ? selectedGroup : nil
-        return systems.filter { system in
+        var result = systems.filter { system in
             if let groupFilter, system.group != groupFilter { return false }
             if query.isEmpty { return true }
             return system.searchBlob.contains(query)
+        }
+        if let sortColumn {
+            result.sort { lhs, rhs in
+                let ordered: ComparisonResult
+                switch sortColumn {
+                case .name:
+                    ordered = lhs.name.localizedStandardCompare(rhs.name)
+                case .sid:
+                    ordered = lhs.sid.localizedStandardCompare(rhs.sid)
+                case .client:
+                    ordered = lhs.clientLabel.localizedStandardCompare(rhs.clientLabel)
+                case .server:
+                    ordered = lhs.server.localizedStandardCompare(rhs.server)
+                case .user:
+                    ordered = lhs.displayUser.localizedStandardCompare(rhs.displayUser)
+                case .language:
+                    ordered = lhs.lang.localizedStandardCompare(rhs.lang)
+                case .password:
+                    ordered = lhs.isPasswordSaved == rhs.isPasswordSaved ? .orderedSame : (lhs.isPasswordSaved ? .orderedDescending : .orderedAscending)
+                }
+                if ordered == .orderedSame {
+                    return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+                }
+                return sortAscending ? ordered == .orderedAscending : ordered == .orderedDescending
+            }
+        }
+        return result
+    }
+
+    func toggleSort(_ column: SystemSortColumn) {
+        if sortColumn == column {
+            sortAscending.toggle()
+        } else {
+            sortColumn = column
+            sortAscending = true
         }
     }
 
