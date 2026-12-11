@@ -65,6 +65,7 @@ struct SplitView: View {
                             store.showManagePasswords = true
                         }
                     },
+                    onCopy: { store.duplicateSelectedSystems() },
                     onDelete: { store.showBatchDeleteConfirm = true },
                     onManage: onManage,
                     onReimport: { store.importFromLandscape() }
@@ -73,6 +74,12 @@ struct SplitView: View {
             .background(Color.clear)
         }
         .background(Color.clear)
+        .task {
+            while !Task.isCancelled {
+                store.refreshMCPStatus()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
     }
 }
 
@@ -338,14 +345,16 @@ struct SystemTableRow: View {
                 columnCell(column)
             }
 
+            let mcpLabel = store.mcpLabel(for: system)
             Button {
-                store.beginMCPPreview(for: system)
+                store.syncMCP(for: system)
             } label: {
-                Text("MCP")
-                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(selected ? Color.white.opacity(0.9) : Theme.accent)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 3)
+                Text(mcpLabel)
+                    .font(.system(size: 10, weight: .medium))
+                    .lineLimit(1)
+                    .foregroundStyle(selected ? Color.white : Theme.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
                     .background(
                         RoundedRectangle(cornerRadius: 4)
                             .fill(selected ? Color.white.opacity(0.16) : Theme.accent.opacity(0.10))
@@ -353,7 +362,15 @@ struct SystemTableRow: View {
             }
             .buttonStyle(.plain)
             .frame(width: store.colMCP)
-            .help("生成 DSH MCP 配置")
+            .accessibilityLabel("\(system.name)，同步到 DSH")
+            .accessibilityValue(mcpLabel)
+            .help("同步到 DSH · \(mcpLabel)")
+            .contextMenu {
+                Button("连接设置") { store.syncMCP(for: system, review: true) }
+                if store.mcpConnections[MCPConnection.key(for: system.id)] != nil {
+                    Button("取消同步") { store.disconnectMCP(for: system) }
+                }
+            }
         }
         .padding(.horizontal, 14)
         .frame(width: store.tableWidth, alignment: .leading)

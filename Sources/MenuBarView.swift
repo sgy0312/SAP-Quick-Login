@@ -45,7 +45,8 @@ struct MenuBarView: View {
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
 
             SearchBar(text: $store.searchText, focused: $searchFocused) {
-                if let selected = store.selectedSystem {
+                if let id = store.menuBarSelectedID,
+                   let selected = store.systems.first(where: { $0.id == id }) {
                     launchFromMenuBar(selected)
                 }
             }
@@ -77,7 +78,7 @@ struct MenuBarView: View {
 
                             if !store.collapsedGroups.contains(group.name) {
                                 ForEach(group.systems) { system in
-                                    MenuBarRow(system: system, selected: store.selectedID == system.id)
+                                    MenuBarRow(system: system, selected: store.menuBarSelectedID == system.id)
                                         .overlay(alignment: .top) {
                                             if store.dropTargetSystemID == system.id {
                                                 Rectangle()
@@ -104,10 +105,12 @@ struct MenuBarView: View {
                                             ConnectionCopyActions(system: system)
                                             Divider()
                                             Button("修改") {
+                                                store.menuBarSelectedID = system.id
                                                 store.selectedID = system.id
                                                 MenuBarEditWindowController.shared.show(system: system, store: store)
                                             }
                                             Button("删除", role: .destructive) {
+                                                store.menuBarSelectedID = system.id
                                                 store.selectedID = system.id
                                                 store.showDeleteSystemConfirm = false
                                                 store.showMenuDeleteSystemConfirm = true
@@ -152,7 +155,19 @@ struct MenuBarView: View {
         }
         .frame(width: 380, height: 500)
         .background(Color.clear)
-        .onAppear { searchFocused = true }
+        .onAppear {
+            store.menuBarSelectedID = nil
+            searchFocused = true
+        }
+        .onDisappear {
+            store.menuBarSelectedID = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
+            guard let window = notification.object as? NSWindow, window.level != .normal else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                if !window.isVisible { store.menuBarSelectedID = nil }
+            }
+        }
         .alert("删除系统？", isPresented: $store.showMenuDeleteSystemConfirm) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
@@ -172,9 +187,11 @@ struct MenuBarView: View {
            now.timeIntervalSince(last) < NSEvent.doubleClickInterval {
             store.lastMenuClickID = nil
             store.lastMenuClickTime = nil
+            store.menuBarSelectedID = system.id
             store.selectedID = system.id
             launchFromMenuBar(system)
         } else {
+            store.menuBarSelectedID = system.id
             store.selectedID = system.id
             store.lastMenuClickID = system.id
             store.lastMenuClickTime = now

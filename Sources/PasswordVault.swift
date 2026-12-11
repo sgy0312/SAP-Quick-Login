@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import CommonCrypto
+import LocalAuthentication
 import Security
 
 enum VaultError: LocalizedError {
@@ -53,14 +54,22 @@ final class PasswordVault: ObservableObject {
         var tag: String
     }
 
-    private init(vaultURL: URL? = nil) {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let directory = appSupport.appendingPathComponent("SAPQuickLogin", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        self.vaultURL = vaultURL ?? directory.appendingPathComponent("vault.json")
+    static func forMCP(at vaultURL: URL) -> PasswordVault {
+        PasswordVault(vaultURL: vaultURL, interactive: false)
+    }
+
+    private init(vaultURL: URL? = nil, interactive: Bool = true) {
+        if let vaultURL {
+            self.vaultURL = vaultURL
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            let directory = appSupport.appendingPathComponent("SAPQuickLogin", isDirectory: true)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            self.vaultURL = directory.appendingPathComponent("vault.json")
+        }
         self.hasVault = FileManager.default.fileExists(atPath: self.vaultURL.path)
         if self.hasVault {
-            tryAutoUnlock()
+            tryAutoUnlock(interactive: interactive)
         }
     }
 
@@ -81,14 +90,19 @@ final class PasswordVault: ObservableObject {
         SecItemAdd(add as CFDictionary, nil)
     }
 
-    private func loadMasterPasswordFromKeychain() -> String? {
-        let query: [String: Any] = [
+    private func loadMasterPasswordFromKeychain(interactive: Bool) -> String? {
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: masterService,
             kSecAttrAccount as String: masterAccount,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
+        if !interactive {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext as String] = context
+        }
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data,
@@ -96,8 +110,8 @@ final class PasswordVault: ObservableObject {
         return password
     }
 
-    private func tryAutoUnlock() {
-        guard let password = loadMasterPasswordFromKeychain() else { return }
+    private func tryAutoUnlock(interactive: Bool) {
+        guard let password = loadMasterPasswordFromKeychain(interactive: interactive) else { return }
         try? unlock(password, saveMaster: false)
     }
 
@@ -180,6 +194,35 @@ final class PasswordVault: ObservableObject {
         guard isUnlocked else { throw VaultError.locked }
         payload.passwords[system.credentialKey] = password
         try persist()
+    }
+
+    static func copiedPasswords(for copies: [(source: SAPSystem, copy: SAPSystem)], from passwords: [String: String]) -> [String: String] {
+        var result = passwords
+        for (source, copy) in copies {
+            if let password = passwords[source.credentialKey] {
+                result[copy.credentialKey] = password
+            }
+        }
+        return result
+    }
+
+    func copyPasswords(for copies: [(source: SAPSystem, copy: SAPSystem)], perform: () throws -> Void) throws {
+        guard isUnlocked else { throw VaultError.locked }
+        let previous = payload.passwords
+        let updated = Self.copiedPasswords(for: copies, from: previous)
+        guard updated != previous else {
+            try perform()
+            return
+        }
+        payload.passwords = updated
+        do {
+            try persist()
+            try perform()
+        } catch {
+            payload.passwords = previous
+            try? persist()
+            throw error
+        }
     }
 
     func deletePassword(for system: SAPSystem) {

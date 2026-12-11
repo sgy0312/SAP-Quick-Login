@@ -1,0 +1,105 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { accessSync, constants, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+export const name = '@sap-quick-login/dsh-mcp-sync'
+export const inject = ['mcpManager']
+
+const sourceFields = ['host', 'port', 'client', 'user', 'routerHost', 'routerPort']
+
+function readJSON(path, limit) {
+  try {
+    if (statSync(path).size > limit) throw new Error('Quick Login file is too large')
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+function matchesConnection(key, connection, source) {
+  if (!source || !connection?.source || typeof connection.revision !== 'string') return false
+  const expectedKey = 'QL_' + createHash('sha256').update(source.id).digest('hex').slice(0, 24)
+  return key === expectedKey && /^[0-9a-f-]{36}$/i.test(connection.revision)
+    && typeof connection.name === 'string' && /^QL_[A-Z0-9]{1,6}_[0-9]{3}_[a-f0-9]{16}$/.test(connection.name)
+    && connection.name.endsWith(expectedKey.slice(-16))
+    && sourceFields.every(field => (source[field] ?? '') === connection.source[field])
+}
+
+function rowState(status, startedAt, awaitingCredential) {
+  if (status?.state === 'connected' && status.connectedAt >= startedAt) {
+    return status.toolCount > 2 ? 'connected' : 'failed'
+  }
+  if (awaitingCredential || status?.state === 'waiting-credentials') return 'credential'
+  return ['disabled', 'closed', 'failed'].includes(status?.state) ? 'failed' : 'connecting'
+}
+
+export function apply(ctx) {
+  const home = homedir()
+  const appDirectory = join(home, 'Library', 'Application Support', 'SAPQuickLogin')
+  const directory = join(appDirectory, 'DSH-MCP')
+  const executable = join(home, 'Applications', 'SAP 快捷登录.app', 'Contents', 'MacOS', 'SAPQuickLogin')
+  const statusPath = join(directory, 'status.json')
+  const statusTemp = join(directory, `status-${randomUUID()}.tmp`)
+  const active = new Map()
+
+  ctx.effect(() => {
+    mkdirSync(directory, { recursive: true, mode: 0o700 })
+    const tick = () => {
+      try {
+        const connections = readJSON(join(directory, 'connections.json'), 512 * 1024) ?? {}
+        const systems = readJSON(join(appDirectory, 'systems.json'), 2 * 1024 * 1024) ?? []
+        const systemsByID = new Map(systems.map(system => [system.id, system]))
+        const desired = new Map(Object.entries(connections).filter(([key, connection]) =>
+          matchesConnection(key, connection, systemsByID.get(connection?.systemID))))
+        for (const [key, entry] of active) {
+          if (desired.get(key)?.revision === entry.revision) continue
+          entry.dispose()
+          active.delete(key)
+        }
+
+        const states = new Map(ctx.mcpManager.list().map(({ name, status }) => [name, status]))
+        const entries = Object.create(null)
+        for (const [key, connection] of desired) {
+          const running = active.get(key)
+          let state
+          if (running) {
+            const startup = readJSON(join(directory, `${key}.startup.json`), 4096)
+            const awaitingCredential = startup?.revision === connection.revision && startup.state === 'credential'
+            state = rowState(states.get(connection.name), running.startedAt, awaitingCredential)
+          } else {
+            try {
+              accessSync(executable, constants.X_OK)
+              const startedAt = Date.now()
+              const dispose = ctx.mcpManager.register(connection.name, {
+                transport: 'stdio',
+                command: executable,
+                args: ['--serve-dsh-mcp', key, connection.revision],
+                startupTimeoutMs: 30_000,
+                toolCallTimeoutMs: 180_000,
+                reconnect: { maxAttempts: 1 },
+              })
+              active.set(key, { revision: connection.revision, startedAt, dispose })
+              state = 'connecting'
+            } catch {
+              state = 'failed'
+            }
+          }
+          entries[key] = { revision: connection.revision, state }
+        }
+        writeFileSync(statusTemp, JSON.stringify({ updatedAt: Date.now() / 1000, entries }), { mode: 0o600 })
+        renameSync(statusTemp, statusPath)
+      } catch {
+        // An unreadable snapshot must not replace the current registrations.
+        // The app expires the last published status until the next good read.
+      }
+    }
+    const interval = setInterval(tick, 1_000)
+    tick()
+    return () => {
+      clearInterval(interval)
+      for (const entry of active.values()) entry.dispose()
+    }
+  }, 'SAP Quick Login MCP registrations')
+}

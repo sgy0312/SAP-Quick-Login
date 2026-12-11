@@ -2,6 +2,27 @@ import SwiftUI
 import AppKit
 
 @main
+@MainActor
+enum SAPQuickLoginEntry {
+    static func main() {
+        let arguments = CommandLine.arguments
+        if arguments.dropFirst().first == "--serve-dsh-mcp" {
+            guard arguments.count == 4 else { exit(64) }
+            do {
+                try MCPLauncher.serve(key: arguments[2], revision: arguments[3])
+            } catch MCPSyncError.needsPassword {
+                FileHandle.standardError.write(Data("SAP Quick Login: credential unavailable\n".utf8))
+                exit(77)
+            } catch {
+                FileHandle.standardError.write(Data("SAP Quick Login: MCP could not start\n".utf8))
+                exit(1)
+            }
+        } else {
+            SAPQuickLoginApp.main()
+        }
+    }
+}
+
 struct SAPQuickLoginApp: App {
     private let store = SystemStore.shared
 

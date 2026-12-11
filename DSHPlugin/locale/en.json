@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SAP Quick Login sync",
+    "description": "Registers the read-only SAP connections you sync from the macOS Quick Login app and reports their MCP connection status."
+  }
+}

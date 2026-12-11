@@ -44,6 +44,7 @@ struct SAPSystem: Identifiable, Codable, Hashable {
     var routerPort: String? = nil
     var isPasswordSaved: Bool = false
     var lastUsed: Date? = nil
+    var isLocalCopy: Bool? = nil
 
     var server: String { "\(host):\(port)" }
     var routerServer: String? {

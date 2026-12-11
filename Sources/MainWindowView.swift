@@ -54,12 +54,16 @@ struct MainWindowView: View {
             }
         )
         .onAppear {
+            store.selectedID = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 searchFocused = true
                 if let window = NSApp.keyWindow {
                     configureWindow(window)
                 }
             }
+        }
+        .onDisappear {
+            store.selectedID = nil
         }
         .onChange(of: store.layout) { _, _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -80,11 +84,9 @@ struct MainWindowView: View {
             BatchEditView()
                 .environmentObject(store)
         }
-        .sheet(isPresented: $store.showMCPPreview) {
-            if let system = store.mcpSystem {
-                MCPPreviewView(system: system)
-                    .environmentObject(store)
-            }
+        .sheet(item: $store.mcpForm) { form in
+            MCPSyncView(form: form)
+                .environmentObject(store)
         }
         .sheet(item: $store.passwordPrompt) { system in
             PasswordPromptView(system: system)

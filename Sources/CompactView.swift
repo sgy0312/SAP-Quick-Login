@@ -65,6 +65,7 @@ struct CompactView: View {
                         store.showManagePasswords = true
                     }
                 },
+                onCopy: { store.duplicateSelectedSystems() },
                 onDelete: { store.showBatchDeleteConfirm = true },
                 onManage: onManage,
                 onReimport: { store.importFromLandscape() }

@@ -15,20 +15,24 @@ final class ConnectionClipboard: NSObject {
                                                name: NSApplication.willTerminateNotification, object: nil)
     }
 
-    func copyConnection(_ system: SAPSystem) -> Bool {
-        var lines = [
-            "系统名称：\(system.name)",
-            "SID：\(system.sid)",
-            "服务器：\(system.server)",
-            "客户端：\(system.clientLabel)",
-            "登录语言：\(system.lang)",
-            "SAP 用户：\(system.displayUser)"
-        ]
-        if let router = system.routerServer {
-            lines.append("SAProuter：\(router)")
+    static func connectionString(for system: SAPSystem) -> String {
+        var value = "conn="
+        if let routerHost = system.routerHost, !routerHost.isEmpty {
+            let routerPort = system.routerPort?.isEmpty == false ? system.routerPort! : "3299"
+            value += "/H/\(routerHost)/S/\(routerPort)"
         }
+        value += "/H/\(system.host)/S/\(system.port)"
+        if !system.client.isEmpty {
+            value += "&clnt=\(system.client)"
+        }
+        value += "&lang=\(system.lang)"
+        value += "&systemName=\(system.client.isEmpty ? system.systemName : system.client)"
+        return value
+    }
+
+    func copyConnection(_ system: SAPSystem) -> Bool {
         pasteboard.clearContents()
-        return pasteboard.setString(lines.joined(separator: "\n"), forType: .string)
+        return pasteboard.setString(Self.connectionString(for: system), forType: .string)
     }
 
     func copyPassword(_ password: String) -> Bool {

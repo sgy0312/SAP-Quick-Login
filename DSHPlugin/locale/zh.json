@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SAP 快捷登录同步",
+    "description": "在 DSH 中注册从 macOS 小工具同步的只读 SAP 连接，并将 MCP 连接状态显示回小工具。"
+  }
+}

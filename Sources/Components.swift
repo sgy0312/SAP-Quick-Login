@@ -114,6 +114,7 @@ struct StatusBar: View {
     let selectedCount: Int
     var onAdd: () -> Void
     var onEdit: () -> Void
+    var onCopy: () -> Void
     var onDelete: () -> Void
     var onManage: () -> Void
     var onReimport: () -> Void
@@ -131,6 +132,9 @@ struct StatusBar: View {
 
             statusButton("新增", icon: "plus", action: onAdd)
             statusButton("修改", icon: "pencil", action: onEdit)
+                .disabled(selectedCount == 0)
+                .opacity(selectedCount == 0 ? 0.4 : 1)
+            statusButton("复制", icon: "doc.on.doc", action: onCopy)
                 .disabled(selectedCount == 0)
                 .opacity(selectedCount == 0 ? 0.4 : 1)
             statusButton("删除", icon: "trash", action: onDelete, color: .red)

@@ -20,7 +20,7 @@ final class SystemStore: ObservableObject {
     @Published var colUser: CGFloat = 52
     @Published var colLanguage: CGFloat = 28
     @Published var colPassword: CGFloat = 28
-    @Published var colMCP: CGFloat = 34
+    let colMCP: CGFloat = 72
     @Published var columnOrder: [SystemSortColumn] = [.name, .sid, .client, .server, .user, .language, .password] {
         didSet {
             UserDefaults.standard.set(columnOrder.map(\.rawValue), forKey: "columnOrder")
@@ -41,6 +41,7 @@ final class SystemStore: ObservableObject {
     @Published var selectedGroup: String? {
         didSet { ensureSelectionVisible() }
     }
+    @Published var menuBarSelectedID: String?
     @Published var passwordPrompt: SAPSystem?
     @Published var toast: String?
     @Published var errorMessage: String?
@@ -98,10 +99,10 @@ final class SystemStore: ObservableObject {
     @Published var lastMainClickID: String?
     @Published var lastMainClickTime: Date?
     @Published var hoveredRowID: String?
-    @Published var mcpSystem: SAPSystem?
-    @Published var mcpGenerated: GeneratedMCPConfig?
-    @Published var showMCPPreview = false
-    @Published var mcpError: String?
+    @Published var mcpForm: MCPForm?
+    @Published private(set) var mcpConnections: [String: MCPConnection] = [:]
+    @Published private(set) var mcpStatus: [String: String] = [:]
+    @Published private(set) var mcpBridgeOnline = false
 
     static let shared = SystemStore()
 
@@ -314,15 +315,80 @@ final class SystemStore: ObservableObject {
         }
     }
 
-    func beginMCPPreview(for system: SAPSystem) {
-        mcpSystem = system
-        mcpError = nil
+    func refreshMCPStatus() {
+        let files = MCPBridgeFiles.local
+        if let connections = try? files.connections(), connections != mcpConnections {
+            mcpConnections = connections
+        }
+        let status = files.status()
+        if mcpBridgeOnline != (status != nil) { mcpBridgeOnline = status != nil }
+        let states = mcpConnections.reduce(into: [String: String]()) { result, pair in
+            let entry = status?.entries[pair.key]
+            if entry?.revision == pair.value.revision { result[pair.key] = entry?.state }
+        }
+        if states != mcpStatus { mcpStatus = states }
+    }
+
+    func mcpLabel(for system: SAPSystem) -> String {
+        let key = MCPConnection.key(for: system.id)
+        guard let previous = mcpConnections[key] else { return "MCP" }
+        guard previous.source == MCPSource(system) else { return "待确认" }
+        guard system.isPasswordSaved else { return "待补凭据" }
+        guard mcpBridgeOnline else { return "等待 DSH" }
+        switch mcpStatus[key] {
+        case "connected": return "已同步"
+        case "credential": return "待补凭据"
+        case "failed": return "连接失败"
+        default: return "同步中"
+        }
+    }
+
+    func syncMCP(for system: SAPSystem, review: Bool = false) {
+        refreshMCPStatus()
+        let previous = mcpConnections[MCPConnection.key(for: system.id)]
+        guard !review, let previous, previous.source == MCPSource(system) else {
+            mcpForm = MCPForm(system: system, previous: previous)
+            return
+        }
         do {
-            mcpGenerated = try MCPGenerator.generate(for: system)
-            showMCPPreview = true
+            try saveMCP(for: system, url: previous.url, client: previous.client)
         } catch {
-            mcpGenerated = nil
-            mcpError = error.localizedDescription
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveMCP(for system: SAPSystem, url: String, client: String) throws {
+        guard let current = systems.first(where: { $0.id == system.id }), MCPSource(current) == MCPSource(system) else {
+            throw MCPSyncError.needsReview
+        }
+        guard !current.user.isEmpty else { throw MCPSyncError.missingUser }
+        let client = client.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = MCPConnection.validatedURL(url), MCPConnection.validClient(client),
+              current.client.isEmpty || current.client == client else { throw MCPSyncError.invalidConnection }
+        let files = MCPBridgeFiles.local
+        var connections = try files.connections()
+        let key = MCPConnection.key(for: current.id)
+        let connection = MCPConnection(system: current, url: url, client: client, existingName: connections[key]?.name)
+        _ = try connection.environment(rfcLibrary: current.routerHost?.isEmpty == false ? MCPLauncher.rfcLibrary : nil)
+        connections[key] = connection
+        try files.save(connections)
+        refreshMCPStatus()
+        if !current.isPasswordSaved {
+            showToast("已保存同步设置，请为该系统补充密码后再点 MCP")
+        } else {
+            showToast(mcpBridgeOnline ? "正在同步到 DSH" : "已保存同步设置，等待 DSH 插件")
+        }
+    }
+
+    func disconnectMCP(for system: SAPSystem) {
+        do {
+            let files = MCPBridgeFiles.local
+            var connections = try files.connections()
+            guard connections.removeValue(forKey: MCPConnection.key(for: system.id)) != nil else { return }
+            try files.save(connections)
+            refreshMCPStatus()
+            showToast("已取消 MCP 同步")
+        } catch {
             errorMessage = error.localizedDescription
         }
     }
@@ -384,6 +450,53 @@ final class SystemStore: ObservableObject {
         showToast("已批量修改 \(selectedSystemIDs.count) 个系统")
     }
 
+    func duplicateSelectedSystems() {
+        guard !selectedSystemIDs.isEmpty else { return }
+        let (updated, copies) = Self.duplicates(of: systems, selectedIDs: selectedSystemIDs)
+        guard let first = copies.first else { return }
+        do {
+            try PasswordVault.shared.copyPasswords(for: copies) {
+                try persistSystems(updated)
+            }
+            systems = updated
+            selectedSystemIDs = Set(copies.map { $0.copy.id })
+            selectedID = first.copy.id
+            showToast(copies.count == 1 ? "已复制 \(first.copy.name)" : "已复制 \(copies.count) 个系统")
+        } catch {
+            errorMessage = "复制失败。\(error.localizedDescription)"
+        }
+    }
+
+    static func duplicates(of systems: [SAPSystem], selectedIDs: Set<String>) -> (result: [SAPSystem], copies: [(source: SAPSystem, copy: SAPSystem)]) {
+        var names = Set(systems.map(\.name))
+        var result: [SAPSystem] = []
+        var copies: [(source: SAPSystem, copy: SAPSystem)] = []
+
+        for system in systems {
+            result.append(system)
+            guard selectedIDs.contains(system.id) else { continue }
+            let baseName = duplicateBaseName(system.name)
+            var number = 1
+            while names.contains("\(baseName)(\(number))") { number += 1 }
+
+            var copy = system
+            copy.id = UUID().uuidString
+            copy.name = "\(baseName)(\(number))"
+            copy.isLocalCopy = true
+            copy.keychainKey = copy.credentialKey
+            copy.lastUsed = nil
+            names.insert(copy.name)
+            copies.append((source: system, copy: copy))
+            result.append(copy)
+        }
+        return (result, copies)
+    }
+
+    private static func duplicateBaseName(_ name: String) -> String {
+        guard let suffix = name.range(of: #"\(\d+\)$"#, options: .regularExpression) else { return name }
+        return String(name[..<suffix.lowerBound])
+    }
+
     func deleteSelectedSystems() {
         let ids = selectedSystemIDs
         guard !ids.isEmpty else { return }
@@ -422,15 +535,14 @@ final class SystemStore: ObservableObject {
             importFromLandscape(silent: true)
         }
 
-        if selectedID == nil {
-            selectedID = systems.first?.id
-        }
     }
 
     func importFromLandscape(silent: Bool = false) {
         do {
             let imported = try LandscapeImporter.load()
             let previous = Dictionary(uniqueKeysWithValues: systems.map { ($0.id, $0) })
+            let importedIDs = Set(imported.map(\.id))
+            let localCopies = systems.filter { $0.isLocalCopy == true && !importedIDs.contains($0.id) }
             systems = imported.map { item in
                 var updated = item
                 if let old = previous[item.id] {
@@ -444,9 +556,9 @@ final class SystemStore: ObservableObject {
                 }
                 updated.isPasswordSaved = PasswordVault.shared.hasPassword(for: item)
                 return updated
-            }
+            } + localCopies
             if let selectedID, !systems.contains(where: { $0.id == selectedID }) {
-                self.selectedID = systems.first?.id
+                self.selectedID = nil
             }
             if let selectedGroup, !systems.contains(where: { $0.group == selectedGroup }) {
                 self.selectedGroup = nil
@@ -463,10 +575,13 @@ final class SystemStore: ObservableObject {
     }
 
     func save() {
+        try? persistSystems(systems)
+    }
+
+    private func persistSystems(_ values: [SAPSystem]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(systems) else { return }
-        try? data.write(to: storeURL, options: .atomic)
+        try encoder.encode(values).write(to: storeURL, options: .atomic)
     }
 
     func refreshPasswordFlags() {
@@ -553,7 +668,19 @@ final class SystemStore: ObservableObject {
     func deletePassword(for system: SAPSystem) {
         PasswordVault.shared.deletePassword(for: system)
         refreshPasswordFlags()
-        showToast("已从加密密码库移除密码")
+        do {
+            let files = MCPBridgeFiles.local
+            var connections = try files.connections()
+            let key = MCPConnection.key(for: system.id)
+            if connections[key] != nil {
+                connections[key]?.revision = UUID().uuidString
+                try files.save(connections)
+                refreshMCPStatus()
+            }
+            showToast("已从加密密码库移除密码")
+        } catch {
+            errorMessage = "无法刷新 DSH 的 MCP 连接。\(error.localizedDescription)"
+        }
     }
 
     func deleteSystem(_ system: SAPSystem) {
