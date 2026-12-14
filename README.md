@@ -6,7 +6,7 @@ macOS 上的 SAP GUI for Java 启动器。系统清单从 `SAPGUILandscape.xml` 
 
 ```bash
 ./build.sh          # 构建到 build/SAP快捷登录.app
-./build.sh --install # 构建并安装到 ~/Applications/SAP 快捷登录.app
+./build.sh --install # 构建并安装到 /Applications/SAP 快捷登录.app
 ```
 
 ## 使用
@@ -36,7 +36,7 @@ macOS 上的 SAP GUI for Java 启动器。系统清单从 `SAPGUILandscape.xml` 
 
 ## 同步到 DSH
 
-通过 DSH 的「插件 → 添加插件」启用 [SAP 快捷登录同步](DSHPlugin/README.md) 本地插件一次。插件使用已安装的 DSH Node 运行时和 `abap-adt-mcp`。支持 `~/Applications/SAP 快捷登录.app` 中的构建。
+通过 DSH 的「插件 → 添加插件」启用 [SAP 快捷登录同步](DSHPlugin/README.md) 本地插件一次。插件使用已安装的 DSH Node 运行时和 `abap-adt-mcp`。优先使用 `/Applications/SAP 快捷登录.app`，并兼容 `~/Applications` 中的旧构建。
 
 双栏列表显示「已同步」时，DSH 已注册 MCP 工具。实际 SAP 登录可用该 MCP 的 `login` 检查。默认客户端需要填入实际的三位编号，ADT 地址可按实际配置填写。使用 SAProuter 的连接需要本机已有 SAP NetWeaver RFC 库。
 

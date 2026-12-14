@@ -35,11 +35,26 @@ function rowState(status, startedAt, awaitingCredential) {
   return ['disabled', 'closed', 'failed'].includes(status?.state) ? 'failed' : 'connecting'
 }
 
+function resolveExecutable(home) {
+  const candidates = [
+    '/Applications/SAP 快捷登录.app/Contents/MacOS/SAPQuickLogin',
+    join(home, 'Applications', 'SAP 快捷登录.app', 'Contents', 'MacOS', 'SAPQuickLogin'),
+  ]
+  for (const candidate of candidates) {
+    try {
+      accessSync(candidate, constants.X_OK)
+      return candidate
+    } catch {
+      // Try the next install location.
+    }
+  }
+  return undefined
+}
+
 export function apply(ctx) {
   const home = homedir()
   const appDirectory = join(home, 'Library', 'Application Support', 'SAPQuickLogin')
   const directory = join(appDirectory, 'DSH-MCP')
-  const executable = join(home, 'Applications', 'SAP 快捷登录.app', 'Contents', 'MacOS', 'SAPQuickLogin')
   const statusPath = join(directory, 'status.json')
   const statusTemp = join(directory, `status-${randomUUID()}.tmp`)
   const active = new Map()
@@ -48,13 +63,14 @@ export function apply(ctx) {
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     const tick = () => {
       try {
+        const executable = resolveExecutable(home)
         const connections = readJSON(join(directory, 'connections.json'), 512 * 1024) ?? {}
         const systems = readJSON(join(appDirectory, 'systems.json'), 2 * 1024 * 1024) ?? []
         const systemsByID = new Map(systems.map(system => [system.id, system]))
         const desired = new Map(Object.entries(connections).filter(([key, connection]) =>
           matchesConnection(key, connection, systemsByID.get(connection?.systemID))))
         for (const [key, entry] of active) {
-          if (desired.get(key)?.revision === entry.revision) continue
+          if (desired.get(key)?.revision === entry.revision && entry.executable === executable) continue
           entry.dispose()
           active.delete(key)
         }
@@ -70,7 +86,7 @@ export function apply(ctx) {
             state = rowState(states.get(connection.name), running.startedAt, awaitingCredential)
           } else {
             try {
-              accessSync(executable, constants.X_OK)
+              if (!executable) throw new Error('SAP Quick Login app not found')
               const startedAt = Date.now()
               const dispose = ctx.mcpManager.register(connection.name, {
                 transport: 'stdio',
@@ -80,7 +96,7 @@ export function apply(ctx) {
                 toolCallTimeoutMs: 180_000,
                 reconnect: { maxAttempts: 1 },
               })
-              active.set(key, { revision: connection.revision, startedAt, dispose })
+              active.set(key, { revision: connection.revision, startedAt, dispose, executable })
               state = 'connecting'
             } catch {
               state = 'failed'
@@ -88,7 +104,7 @@ export function apply(ctx) {
           }
           entries[key] = { revision: connection.revision, state }
         }
-        writeFileSync(statusTemp, JSON.stringify({ updatedAt: Date.now() / 1000, entries }), { mode: 0o600 })
+        writeFileSync(statusTemp, JSON.stringify({ plugin: 2, updatedAt: Date.now() / 1000, entries }), { mode: 0o600 })
         renameSync(statusTemp, statusPath)
       } catch {
         // An unreadable snapshot must not replace the current registrations.

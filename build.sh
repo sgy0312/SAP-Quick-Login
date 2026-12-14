@@ -21,8 +21,7 @@ codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 echo "Built: $PWD/$APP"
 
 if [[ "${1:-}" == "--install" ]]; then
-  DEST="$HOME/Applications/SAP 快捷登录.app"
-  mkdir -p "$HOME/Applications"
+  DEST="/Applications/SAP 快捷登录.app"
   rm -rf "$DEST"
   ditto "$APP" "$DEST"
   codesign --force --deep --sign - "$DEST" >/dev/null 2>&1 || true
