@@ -15,24 +15,19 @@ final class ConnectionClipboard: NSObject {
                                                name: NSApplication.willTerminateNotification, object: nil)
     }
 
-    static func connectionString(for system: SAPSystem) -> String {
-        var value = "conn="
-        if let routerHost = system.routerHost, !routerHost.isEmpty {
-            let routerPort = system.routerPort?.isEmpty == false ? system.routerPort! : "3299"
-            value += "/H/\(routerHost)/S/\(routerPort)"
-        }
-        value += "/H/\(system.host)/S/\(system.port)"
-        if !system.client.isEmpty {
-            value += "&clnt=\(system.client)"
-        }
-        value += "&lang=\(system.lang)"
-        value += "&systemName=\(system.client.isEmpty ? system.systemName : system.client)"
-        return value
+    static func connectionString(for system: SAPSystem) throws -> String {
+        let resolved = try ConnectionResolver.resolve(
+            ConnectionDraft(system: system),
+            purpose: .copy,
+            allowEmptyUser: true
+        )
+        return ConnectionResolver.copyConnectionString(resolved)
     }
 
     func copyConnection(_ system: SAPSystem) -> Bool {
+        guard let value = try? Self.connectionString(for: system) else { return false }
         pasteboard.clearContents()
-        return pasteboard.setString(Self.connectionString(for: system), forType: .string)
+        return pasteboard.setString(value, forType: .string)
     }
 
     func copyPassword(_ password: String) -> Bool {

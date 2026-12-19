@@ -1,5 +1,9 @@
 import SwiftUI
 
+private final class MCPPopoverState: ObservableObject {
+    @Published var isPresented = false
+}
+
 struct SplitView: View {
     @EnvironmentObject var store: SystemStore
     var searchFocused: FocusState<Bool>.Binding
@@ -68,18 +72,12 @@ struct SplitView: View {
                     onCopy: { store.duplicateSelectedSystems() },
                     onDelete: { store.showBatchDeleteConfirm = true },
                     onManage: onManage,
-                    onReimport: { store.importFromLandscape() }
+                    onReimport: { store.requestImportFromLandscape() }
                 )
             }
             .background(Color.clear)
         }
         .background(Color.clear)
-        .task {
-            while !Task.isCancelled {
-                store.refreshMCPStatus()
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
     }
 }
 
@@ -91,11 +89,11 @@ struct SidebarView: View {
             HStack {
                 Text("工作区")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.detail)
                 Spacer()
                 Text("\(store.systems.count)")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary.opacity(0.75))
+                    .foregroundStyle(Theme.detail)
                     .monospacedDigit()
             }
             .padding(.horizontal, 13)
@@ -130,7 +128,7 @@ struct SidebarView: View {
             HStack {
                 Text("JavaGUI Services")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary.opacity(0.75))
+                    .foregroundStyle(Theme.detail)
                 Spacer()
             }
             .padding(.horizontal, 13)
@@ -138,7 +136,7 @@ struct SidebarView: View {
             .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
         }
         .frame(width: 190)
-        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.42))
+        .background(Theme.searchBackground.opacity(0.42))
     }
 }
 
@@ -153,15 +151,15 @@ struct SidebarItem: View {
             HStack(spacing: 8) {
                 Image(systemName: "folder")
                     .font(.system(size: 12))
-                    .foregroundStyle(active ? Theme.accent : Color.secondary.opacity(0.75))
+                    .foregroundStyle(active ? Theme.accent : Theme.detail)
                     .frame(width: 14)
                 Text(title)
                     .font(.system(size: 12, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? Theme.accent : Color.primary)
+                    .foregroundStyle(active ? Theme.accent : Theme.text)
                 Spacer()
                 Text("\(count)")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(active ? Theme.accent.opacity(0.75) : Color.secondary.opacity(0.7))
+                    .foregroundStyle(active ? Theme.accent : Theme.detail)
                     .monospacedDigit()
             }
             .padding(.horizontal, 8)
@@ -169,7 +167,7 @@ struct SidebarItem: View {
             .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(active ? Theme.accent.opacity(0.10) : Color.clear)
+                    .fill(active ? Theme.selection : Color.clear)
             )
         }
         .buttonStyle(.plain)
@@ -198,7 +196,7 @@ struct TableHeader: View {
                 .frame(width: store.colMCP, alignment: .center)
         }
         .font(.system(size: 9.5, weight: .semibold))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Theme.detail)
         .padding(.horizontal, 14)
         .frame(width: store.tableWidth, height: 24, alignment: .leading)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
@@ -233,7 +231,7 @@ struct TableHeader: View {
             }
         }
         .buttonStyle(.plain)
-        .foregroundStyle(store.sortColumn == column ? Theme.accent : Color.secondary)
+        .foregroundStyle(store.sortColumn == column ? Theme.accent : Theme.detail)
         .help("点击按\(title)排序；拖动列名调整顺序；拖动分隔线调整宽度")
     }
 
@@ -312,6 +310,7 @@ struct SystemTableRow: View {
     let system: SAPSystem
     let selected: Bool
     var onSelect: () -> Void
+    @StateObject private var mcpPopover = MCPPopoverState()
 
     var body: some View {
         HStack(spacing: 8) {
@@ -320,7 +319,7 @@ struct SystemTableRow: View {
             } label: {
                 Image(systemName: selected ? "checkmark.square.fill" : "square")
                     .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(selected ? Color.white : Color.secondary.opacity(0.65))
+                    .foregroundStyle(selected ? Theme.accent : Theme.detail)
             }
             .buttonStyle(.plain)
             .frame(width: 16)
@@ -332,7 +331,7 @@ struct SystemTableRow: View {
                 } label: {
                     Image(systemName: "pencil")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(selected ? Color.white.opacity(0.9) : Color.secondary)
+                        .foregroundStyle(Theme.detail)
                 }
                 .buttonStyle(.plain)
                 .frame(width: 18)
@@ -345,26 +344,26 @@ struct SystemTableRow: View {
                 columnCell(column)
             }
 
-            let mcpLabel = store.mcpLabel(for: system)
+            let mcpState = store.mcpDisplayState(for: system)
+            let mcpLabel = mcpState.title
             Button {
-                store.syncMCP(for: system)
+                if mcpState == .notSynced { store.syncMCP(for: system, review: true) }
+                else { mcpPopover.isPresented = true }
             } label: {
-                Text(mcpLabel)
-                    .font(.system(size: 10, weight: .medium))
-                    .lineLimit(1)
-                    .foregroundStyle(selected ? Color.white : Theme.accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(selected ? Color.white.opacity(0.16) : Theme.accent.opacity(0.10))
-                    )
+                MCPIndicator(state: mcpState)
+                    .frame(width: store.colMCP, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(mcpState == .notSynced ? Theme.searchBackground : Color.clear))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .frame(width: store.colMCP)
             .accessibilityLabel("\(system.name)，同步到 DSH")
             .accessibilityValue(mcpLabel)
             .help("同步到 DSH · \(mcpLabel)")
+            .popover(isPresented: $mcpPopover.isPresented, arrowEdge: .bottom) {
+                MCPStatusView(system: system)
+                    .environmentObject(store)
+            }
             .contextMenu {
                 Button("连接设置") { store.syncMCP(for: system, review: true) }
                 if store.mcpConnections[MCPConnection.key(for: system.id)] != nil {
@@ -376,7 +375,7 @@ struct SystemTableRow: View {
         .frame(width: store.tableWidth, alignment: .leading)
         .frame(minHeight: 40)
         .contentShape(Rectangle())
-        .background(selected ? Theme.accent : Color.clear)
+        .background(RowSelection(selected: selected))
         .onHover { hovering in
             store.hoveredRowID = hovering ? system.id : (store.hoveredRowID == system.id ? nil : store.hoveredRowID)
         }
@@ -391,16 +390,23 @@ struct SystemTableRow: View {
 
     @ViewBuilder
     private func columnCell(_ column: SystemSortColumn) -> some View {
-        let textColor = selected ? Color.white : Color.primary
-        let secondaryColor = selected ? Color.white.opacity(0.76) : Color.secondary
+        let textColor = Theme.text
+        let secondaryColor = Theme.detail
 
         switch column {
         case .name:
-            Text(system.name)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(textColor)
-                .lineLimit(1)
-                .frame(width: store.columnWidth(.name), alignment: .leading)
+            HStack(spacing: 4) {
+                Text(system.name)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(textColor)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(system.name)
+                if system.displayOrigin != .sapGUI {
+                    SourceMark(origin: system.displayOrigin)
+                }
+            }
+            .frame(width: store.columnWidth(.name), alignment: .leading)
         case .sid:
             Text(system.sid)
                 .font(.system(size: 9.5, design: .monospaced))
@@ -429,7 +435,7 @@ struct SystemTableRow: View {
                 .foregroundStyle(secondaryColor)
                 .frame(width: store.columnWidth(.language), alignment: .leading)
         case .password:
-            KeyStatusIcon(saved: system.isPasswordSaved, selected: selected, size: 11)
+            KeyStatusIcon(saved: system.isPasswordSaved, size: 11)
                 .frame(width: store.columnWidth(.password))
         }
     }

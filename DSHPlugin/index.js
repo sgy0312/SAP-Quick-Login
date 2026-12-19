@@ -24,15 +24,23 @@ function matchesConnection(key, connection, source) {
   return key === expectedKey && /^[0-9a-f-]{36}$/i.test(connection.revision)
     && typeof connection.name === 'string' && /^QL_[A-Z0-9]{1,6}_[0-9]{3}_[a-f0-9]{16}$/.test(connection.name)
     && connection.name.endsWith(expectedKey.slice(-16))
+    && connection.language === source.lang && (connection.sid == null || connection.sid === source.sid)
+    && (!source.client || source.client === connection.client)
     && sourceFields.every(field => (source[field] ?? '') === connection.source[field])
 }
 
-function rowState(status, startedAt, awaitingCredential) {
+function rowInfo(status, startedAt, awaitingCredential) {
   if (status?.state === 'connected' && status.connectedAt >= startedAt) {
-    return status.toolCount > 2 ? 'connected' : 'failed'
+    if (status.toolCount > 2) {
+      return { state: 'connected', toolCount: status.toolCount }
+    }
+    return { state: 'failed', toolCount: status.toolCount, lastError: 'MCP 工具数量不足。' }
   }
-  if (awaitingCredential || status?.state === 'waiting-credentials') return 'credential'
-  return ['disabled', 'closed', 'failed'].includes(status?.state) ? 'failed' : 'connecting'
+  if (awaitingCredential || status?.state === 'waiting-credentials') return { state: 'credential' }
+  if (['disabled', 'closed', 'failed'].includes(status?.state)) {
+    return { state: 'failed', lastError: 'DSH 未能加载 MCP 服务。' }
+  }
+  return { state: 'connecting' }
 }
 
 function resolveExecutable(home) {
@@ -79,11 +87,11 @@ export function apply(ctx) {
         const entries = Object.create(null)
         for (const [key, connection] of desired) {
           const running = active.get(key)
-          let state
+          let info
           if (running) {
             const startup = readJSON(join(directory, `${key}.startup.json`), 4096)
             const awaitingCredential = startup?.revision === connection.revision && startup.state === 'credential'
-            state = rowState(states.get(connection.name), running.startedAt, awaitingCredential)
+            info = rowInfo(states.get(connection.name), running.startedAt, awaitingCredential)
           } else {
             try {
               if (!executable) throw new Error('SAP Quick Login app not found')
@@ -97,12 +105,17 @@ export function apply(ctx) {
                 reconnect: { maxAttempts: 1 },
               })
               active.set(key, { revision: connection.revision, startedAt, dispose, executable })
-              state = 'connecting'
+              info = { state: 'connecting' }
             } catch {
-              state = 'failed'
+              info = { state: 'failed', lastError: '无法启动 SAP 快捷登录 MCP 进程。' }
             }
           }
-          entries[key] = { revision: connection.revision, state }
+          entries[key] = {
+            revision: connection.revision,
+            state: info.state,
+            ...(info.toolCount !== undefined ? { toolCount: info.toolCount } : {}),
+            ...(info.lastError ? { lastError: info.lastError } : {}),
+          }
         }
         writeFileSync(statusTemp, JSON.stringify({ plugin: 2, updatedAt: Date.now() / 1000, entries }), { mode: 0o600 })
         renameSync(statusTemp, statusPath)

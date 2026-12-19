@@ -115,7 +115,7 @@ final class PasswordVault: ObservableObject {
         try? unlock(password, saveMaster: false)
     }
 
-    func createMasterPassword(_ password: String, confirm: String) throws {
+    func createMasterPassword(_ password: String, confirm: String, saveMaster: Bool = true) throws {
         guard !hasVault else { throw VaultError.alreadyExists }
         guard password.count >= 8 else {
             throw NSError(domain: "SAPQuickLogin", code: 10, userInfo: [NSLocalizedDescriptionKey: "主密码至少 8 位。"])
@@ -130,7 +130,7 @@ final class PasswordVault: ObservableObject {
         try persist()
         hasVault = true
         isUnlocked = true
-        saveMasterPasswordToKeychain(password)
+        if saveMaster { saveMasterPasswordToKeychain(password) }
         message = nil
         draftPassword = ""
         draftConfirm = ""
@@ -190,12 +190,6 @@ final class PasswordVault: ObservableObject {
         return payload.passwords[system.credentialKey] != nil
     }
 
-    func savePassword(_ password: String, for system: SAPSystem) throws {
-        guard isUnlocked else { throw VaultError.locked }
-        payload.passwords[system.credentialKey] = password
-        try persist()
-    }
-
     static func copiedPasswords(for copies: [(source: SAPSystem, copy: SAPSystem)], from passwords: [String: String]) -> [String: String] {
         var result = passwords
         for (source, copy) in copies {
@@ -208,27 +202,25 @@ final class PasswordVault: ObservableObject {
 
     func copyPasswords(for copies: [(source: SAPSystem, copy: SAPSystem)], perform: () throws -> Void) throws {
         guard isUnlocked else { throw VaultError.locked }
-        let previous = payload.passwords
-        let updated = Self.copiedPasswords(for: copies, from: previous)
-        guard updated != previous else {
-            try perform()
-            return
-        }
-        payload.passwords = updated
-        do {
-            try persist()
-            try perform()
-        } catch {
-            payload.passwords = previous
-            try? persist()
-            throw error
-        }
+        try changePasswords({ $0 = Self.copiedPasswords(for: copies, from: $0) }, perform: perform)
     }
 
-    func deletePassword(for system: SAPSystem) {
-        guard isUnlocked else { return }
-        payload.passwords.removeValue(forKey: system.credentialKey)
-        try? persist()
+    func changePasswords(_ change: (inout [String: String]) -> Void, perform: () throws -> Void) throws {
+        guard isUnlocked else { throw VaultError.locked }
+        let previous = payload.passwords
+        change(&payload.passwords)
+        guard previous != payload.passwords else { return try perform() }
+        do { try persist() } catch {
+            payload.passwords = previous
+            throw error
+        }
+        do { try perform() } catch {
+            payload.passwords = previous
+            do { try persist() } catch {
+                throw NSError(domain: "SAPQuickLogin", code: 31, userInfo: [NSLocalizedDescriptionKey: "写入失败且密码库回滚失败，请停止修改并检查磁盘。"])
+            }
+            throw error
+        }
     }
 
     var passwordCount: Int {

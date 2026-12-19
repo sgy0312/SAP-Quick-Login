@@ -197,24 +197,27 @@ struct ManagePasswordsView: View {
                                 }
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(store.manageUser.isEmpty || store.manageLanguage.count != 2)
 
                             if system.isPasswordSaved {
                                 Button("移除密码", role: .destructive) {
+                                    store.manageError = nil
                                     store.deletePassword(for: system)
                                     store.managePassword = ""
-                                    store.manageError = nil
                                 }
                             }
                         }
 
-                        Button("删除系统", role: .destructive) {
-                            store.showDeleteSystemConfirm = true
+                        HStack {
+                            ConnectionPreview(draft: store.editDraft(for: system, menu: false), original: system)
+                            Spacer()
+                            Button("删除系统", role: .destructive) {
+                                store.showDeleteSystemConfirm = true
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.red)
+                            .padding(.top, 2)
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.red)
-                        .padding(.top, 2)
 
                         Spacer()
                     } else {
@@ -238,7 +241,7 @@ struct ManagePasswordsView: View {
                 .controlSize(.small)
 
                 Button("从 SAP GUI 重新导入") {
-                    store.importFromLandscape()
+                    store.requestImportFromLandscape()
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11))
@@ -262,7 +265,20 @@ struct ManagePasswordsView: View {
                 }
             }
         } message: {
-            Text("只会从 App 列表中移除，并删除加密库中对应密码；不会修改 SAP GUI 的配置。重新导入可恢复。")
+            Text(store.deletionMessage(for: Set([selectedSystem?.id].compactMap { $0 })))
+        }
+        .confirmationDialog(
+            "重新导入 SAP GUI 系统？",
+            isPresented: Binding(
+                get: { store.pendingLandscapeImport != nil },
+                set: { if !$0 { store.pendingLandscapeImport = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("取消", role: .cancel) { store.pendingLandscapeImport = nil }
+            Button("确认导入") { store.confirmLandscapeImport() }
+        } message: {
+            Text(store.pendingLandscapeImport?.summary ?? "")
         }
         .onAppear {
             if store.manageSelectionID == nil {

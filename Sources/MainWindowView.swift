@@ -9,10 +9,10 @@ struct MainWindowView: View {
     var body: some View {
         ZStack {
             GlassShelfBackground(cornerRadius: 18)
-            Color(nsColor: .windowBackgroundColor).opacity(0.74)
+            Theme.window.opacity(ShelfGlass.reduceTransparency ? 1 : 0.92)
 
             VStack(spacing: 0) {
-                Color(nsColor: .windowBackgroundColor).opacity(0.88)
+                Theme.window.opacity(0.88)
                     .frame(height: 44)
                 Spacer(minLength: 0)
             }
@@ -41,7 +41,7 @@ struct MainWindowView: View {
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.white.opacity(0.45), lineWidth: 1)
+                .stroke(Theme.line, lineWidth: 1)
         )
         .frame(minWidth: 600, minHeight: 480)
         .background(Color.clear)
@@ -70,6 +70,12 @@ struct MainWindowView: View {
                 if let window = NSApp.keyWindow {
                     configureWindow(window)
                 }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                store.refreshMCPStatus()
+                try? await Task.sleep(for: .seconds(1))
             }
         }
         .sheet(isPresented: $store.showManagePasswords) {
@@ -104,7 +110,20 @@ struct MainWindowView: View {
                 store.deleteSelectedSystems()
             }
         } message: {
-            Text("将删除已选的 \(store.selectionCount) 个系统，以及加密库中对应密码；不会修改 SAP GUI 配置。")
+            Text(store.deletionMessage(for: store.selectedSystemIDs))
+        }
+        .confirmationDialog(
+            "重新导入 SAP GUI 系统？",
+            isPresented: Binding(
+                get: { !store.showManagePasswords && store.pendingLandscapeImport != nil },
+                set: { if !$0 { store.pendingLandscapeImport = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("取消", role: .cancel) { store.pendingLandscapeImport = nil }
+            Button("确认导入") { store.confirmLandscapeImport() }
+        } message: {
+            Text(store.pendingLandscapeImport?.summary ?? "")
         }
         .alert(
             "出错了",

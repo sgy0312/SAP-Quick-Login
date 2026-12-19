@@ -2,6 +2,23 @@ import Foundation
 import Combine
 import AppKit
 
+struct PendingLandscapeImport: Identifiable {
+    let id = UUID()
+    let imported: [SAPSystem]
+    let addedCount: Int
+    let updatedCount: Int
+    let preservedCount: Int
+    let missingCount: Int
+
+    var summary: String {
+        var value = "新增 \(addedCount) 个，更新 \(updatedCount) 个，保留 \(preservedCount) 个"
+        if missingCount > 0 {
+            value += "；SAP GUI 清单中已不存在 \(missingCount) 个，但不会被删除"
+        }
+        return value + "。"
+    }
+}
+
 @MainActor
 final class SystemStore: ObservableObject {
     @Published private(set) var systems: [SAPSystem] = []
@@ -45,6 +62,7 @@ final class SystemStore: ObservableObject {
     @Published var passwordPrompt: SAPSystem?
     @Published var toast: String?
     @Published var errorMessage: String?
+    @Published var pendingLandscapeImport: PendingLandscapeImport?
     @Published var collapsedGroups: Set<String> = []
     @Published var showManagePasswords = false
     @Published var passwordDraft = ""
@@ -101,22 +119,29 @@ final class SystemStore: ObservableObject {
     @Published var hoveredRowID: String?
     @Published var mcpForm: MCPForm?
     @Published private(set) var mcpConnections: [String: MCPConnection] = [:]
-    @Published private(set) var mcpStatus: [String: String] = [:]
+    @Published private(set) var mcpStatus: [String: MCPStatusSnapshot] = [:]
+    @Published private(set) var mcpTestResults: [String: MCPTestResult] = [:]
+    @Published private(set) var mcpTestingKeys: Set<String> = []
     @Published private(set) var mcpBridgeOnline = false
 
+    @Published private var expiredRequests = Set<String>()
     static let shared = SystemStore()
 
     private let storeURL: URL
     private var toastTask: Task<Void, Never>?
 
-    init() {
+    private let vault: PasswordVault
+    private let bridge: MCPBridgeFiles
+
+    init(bridge: MCPBridgeFiles = .local, vault: PasswordVault? = nil) {
+        self.bridge = bridge
+        self.vault = vault ?? PasswordVault.shared
         let savedLayout = UserDefaults.standard.string(forKey: "layout")
         let chosenLayout = AppLayout(rawValue: savedLayout ?? "") ?? .split
         layout = chosenLayout
         UserDefaults.standard.set(chosenLayout.rawValue, forKey: "layout")
 
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let directory = appSupport.appendingPathComponent("SAPQuickLogin", isDirectory: true)
+        let directory = bridge.appDirectory
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         storeURL = directory.appendingPathComponent("systems.json")
 
@@ -129,6 +154,8 @@ final class SystemStore: ObservableObject {
         }
 
         load()
+        loadMCPTestResults()
+        refreshMCPStatus()
     }
 
     var orderedGroupNames: [String] {
@@ -316,37 +343,156 @@ final class SystemStore: ObservableObject {
     }
 
     func refreshMCPStatus() {
-        let files = MCPBridgeFiles.local
+        let files = bridge
         if let connections = try? files.connections(), connections != mcpConnections {
             mcpConnections = connections
         }
         let status = files.status()
         if mcpBridgeOnline != (status != nil) { mcpBridgeOnline = status != nil }
-        let states = mcpConnections.reduce(into: [String: String]()) { result, pair in
-            let entry = status?.entries[pair.key]
-            if entry?.revision == pair.value.revision { result[pair.key] = entry?.state }
+        let snapshots = mcpConnections.reduce(into: [String: MCPStatusSnapshot]()) { result, pair in
+            guard let entry = status?.entries[pair.key], entry.revision == pair.value.revision else { return }
+            result[pair.key] = MCPStatusSnapshot(
+                revision: entry.revision,
+                state: entry.state,
+                toolCount: entry.toolCount,
+                lastError: entry.state == "failed" ? "DSH 未能加载 MCP 服务，请检查连接设置并重新同步。" : nil
+            )
         }
-        if states != mcpStatus { mcpStatus = states }
+        if snapshots != mcpStatus { mcpStatus = snapshots }
+        // Publish only deadline transitions, even if the plugin keeps returning connecting.
+        let now = Date().timeIntervalSince1970
+        let expired = Set(mcpConnections.compactMap { key, value in
+            value.syncState(online: mcpBridgeOnline, snapshot: snapshots[key], now: now) == .unconfirmed ? key : nil
+        })
+        if expired != expiredRequests { expiredRequests = expired }
     }
 
-    func mcpLabel(for system: SAPSystem) -> String {
+    private func dshState(for system: SAPSystem) -> MCPDisplayState {
         let key = MCPConnection.key(for: system.id)
-        guard let previous = mcpConnections[key] else { return "MCP" }
-        guard previous.source == MCPSource(system) else { return "待确认" }
-        guard system.isPasswordSaved else { return "待补凭据" }
-        guard mcpBridgeOnline else { return "等待 DSH" }
-        switch mcpStatus[key] {
-        case "connected": return "已同步"
-        case "credential": return "待补凭据"
-        case "failed": return "连接失败"
-        default: return "同步中"
+        guard let connection = mcpConnections[key] else { return .notSynced }
+        guard connection.matches(system) else { return .needsReview }
+        guard system.isPasswordSaved else { return .needsCredential }
+        return connection.syncState(online: mcpBridgeOnline, snapshot: mcpStatus[key], now: Date().timeIntervalSince1970)
+    }
+
+    func mcpDisplayState(for system: SAPSystem) -> MCPDisplayState {
+        let state = dshState(for: system)
+        guard state == .loaded else { return state }
+        if mcpTestingKeys.contains(MCPConnection.key(for: system.id)) { return .testing }
+        guard let result = mcpTestResult(for: system) else { return .loaded }
+        return result.success ? .verified : .testFailed
+    }
+
+    func mcpDSHStatusText(for system: SAPSystem) -> String {
+        let key = MCPConnection.key(for: system.id)
+        switch dshState(for: system) {
+        case .notSynced: return "尚未同步"
+        case .needsReview: return "连接参数已变化，请重新确认"
+        case .needsCredential: return system.isPasswordSaved ? "DSH 等待密码库授权" : "尚未保存密码"
+        case .waitingForDSH: return "等待 DSH 插件上线"
+        case .loaded:
+            if let count = mcpStatus[key]?.toolCount { return "DSH 已加载 · \(count) 个工具" }
+            return "DSH 已加载"
+        case .failed: return mcpStatus[key]?.lastError ?? "同步失败"
+        case .unconfirmed: return mcpConnections[key]?.requestedAt == nil ? "旧配置未收到加载确认" : "45 秒内未收到 DSH 加载确认"
+        default: return "已保存，等待 DSH 确认"
         }
+    }
+
+    func mcpTestResult(for system: SAPSystem) -> MCPTestResult? {
+        let key = MCPConnection.key(for: system.id)
+        guard let connection = mcpConnections[key], connection.matches(system), system.isPasswordSaved,
+              let result = mcpTestResults[key],
+              result.revision == connection.revision else { return nil }
+        return result
+    }
+
+    func testSAPConnection(for system: SAPSystem) {
+        refreshMCPStatus()
+        let key = MCPConnection.key(for: system.id)
+        guard !mcpTestingKeys.contains(key) else { return }
+        guard let system = systems.first(where: { $0.id == system.id }),
+              let connection = mcpConnections[key], connection.matches(system),
+              (try? ConnectionResolver.resolveMCP(system, client: connection.client)) != nil else {
+            errorMessage = "请先把此系统同步到 DSH，再测试 SAP 连接。"
+            return
+        }
+        guard let password = vault.password(for: system), !password.isEmpty else {
+            errorMessage = "请先为 \(system.name) 保存密码，再测试 SAP 连接。"
+            return
+        }
+        guard let node = MCPLauncher.nodeExecutable,
+              let server = MCPLauncher.mcpServerPath,
+              let modules = MCPLauncher.nodeModulePath,
+              let script = Bundle.main.url(forResource: "connection-test", withExtension: "cjs")?.path else {
+            recordMCPTestFailure(
+                key: key,
+                revision: connection.revision,
+                stage: "配置检查",
+                message: "找不到 Node、MCP 服务或测试脚本。"
+            )
+            return
+        }
+        let rfcLibrary = system.routerHost?.isEmpty == false ? MCPLauncher.rfcLibrary : nil
+        if system.routerHost?.isEmpty == false, rfcLibrary == nil {
+            recordMCPTestFailure(
+                key: key,
+                revision: connection.revision,
+                stage: "配置检查",
+                message: "找不到 SAP NetWeaver RFC 库。"
+            )
+            return
+        }
+
+        mcpTestingKeys.insert(key)
+        let testerConnection = connection
+        let testerSystem = system
+        Task.detached(priority: .userInitiated) {
+            let outcome = MCPConnectionTester.run(
+                connection: testerConnection,
+                system: testerSystem,
+                password: password,
+                rfcLibrary: rfcLibrary,
+                nodeExecutable: node,
+                serverPath: server,
+                nodeModulePath: modules,
+                scriptPath: script
+            )
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.mcpTestingKeys.remove(key)
+                self.refreshMCPStatus()
+                guard self.mcpConnections[key]?.revision == connection.revision,
+                      self.systems.contains(where: { connection.matches($0) && $0.isPasswordSaved }) else { return }
+                self.mcpTestResults[key] = MCPTestResult(
+                    revision: connection.revision,
+                    success: outcome.success,
+                    stage: outcome.stage,
+                    message: outcome.message,
+                    testedAt: Date()
+                )
+                self.persistMCPTestResults()
+                self.showToast(outcome.success ? "SAP 连接验证通过" : "SAP 连接测试失败：\(outcome.stage)")
+            }
+        }
+    }
+
+    private func recordMCPTestFailure(key: String, revision: String, stage: String, message: String) {
+        mcpTestResults[key] = MCPTestResult(
+            revision: revision,
+            success: false,
+            stage: stage,
+            message: message,
+            testedAt: Date()
+        )
+        persistMCPTestResults()
+        showToast("SAP 连接测试失败：\(stage)")
     }
 
     func syncMCP(for system: SAPSystem, review: Bool = false) {
         refreshMCPStatus()
         let previous = mcpConnections[MCPConnection.key(for: system.id)]
-        guard !review, let previous, previous.source == MCPSource(system) else {
+        guard !review, let previous, previous.matches(system) else {
             mcpForm = MCPForm(system: system, previous: previous)
             return
         }
@@ -357,24 +503,49 @@ final class SystemStore: ObservableObject {
         }
     }
 
-    func saveMCP(for system: SAPSystem, url: String, client: String) throws {
-        guard let current = systems.first(where: { $0.id == system.id }), MCPSource(current) == MCPSource(system) else {
+    func resyncMCP(for system: SAPSystem) {
+        refreshMCPStatus()
+        guard let previous = mcpConnections[MCPConnection.key(for: system.id)], previous.matches(system) else {
+            syncMCP(for: system, review: true)
+            return
+        }
+        do {
+            try saveMCP(for: system, url: previous.url, client: previous.client, forceNewRevision: true)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveMCP(for system: SAPSystem, url: String, client: String, forceNewRevision: Bool = false) throws {
+        guard let current = systems.first(where: { $0.id == system.id }), MCPSource(current) == MCPSource(system), current.lang == system.lang, current.sid == system.sid else {
             throw MCPSyncError.needsReview
         }
-        guard !current.user.isEmpty else { throw MCPSyncError.missingUser }
-        let client = client.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = MCPConnection.validatedURL(url), MCPConnection.validClient(client),
-              current.client.isEmpty || current.client == client else { throw MCPSyncError.invalidConnection }
-        let files = MCPBridgeFiles.local
+        let client = try ConnectionResolver.resolveMCP(current, client: client).client
+        guard let url = MCPConnection.validatedURL(url) else { throw MCPSyncError.invalidConnection }
+        let files = bridge
         var connections = try files.connections()
         let key = MCPConnection.key(for: current.id)
+        if !forceNewRevision,
+           var existing = connections[key],
+           existing.matches(current),
+           existing.url == url.absoluteString,
+           existing.client == client {
+            existing.requestedAt = Date().timeIntervalSince1970
+            connections[key] = existing
+            try files.save(connections)
+            refreshMCPStatus()
+            showToast("配置未变化，正在确认 DSH 状态")
+            return
+        }
         let connection = MCPConnection(system: current, url: url, client: client, existingName: connections[key]?.name)
         _ = try connection.environment(rfcLibrary: current.routerHost?.isEmpty == false ? MCPLauncher.rfcLibrary : nil)
         connections[key] = connection
         try files.save(connections)
+        mcpTestResults.removeValue(forKey: key)
+        persistMCPTestResults()
         refreshMCPStatus()
         if !current.isPasswordSaved {
-            showToast("已保存同步设置，请为该系统补充密码后再点 MCP")
+            showToast("已保存同步设置，补充密码后将自动刷新 DSH")
         } else {
             showToast(mcpBridgeOnline ? "正在同步到 DSH" : "已保存同步设置，等待 DSH 插件")
         }
@@ -382,15 +553,96 @@ final class SystemStore: ObservableObject {
 
     func disconnectMCP(for system: SAPSystem) {
         do {
-            let files = MCPBridgeFiles.local
+            let files = bridge
             var connections = try files.connections()
             guard connections.removeValue(forKey: MCPConnection.key(for: system.id)) != nil else { return }
             try files.save(connections)
+            mcpTestResults.removeValue(forKey: MCPConnection.key(for: system.id))
+            persistMCPTestResults()
             refreshMCPStatus()
             showToast("已取消 MCP 同步")
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    // Remove registrations before deleting credentials. Publish new revisions only after the vault write.
+    private func commit(_ next: [SAPSystem], passwords: [String: String] = [:],
+                        deletingPasswords: Set<String> = []) throws {
+        let before = try bridge.connections()
+        var after = before
+        var invalidated = Set<String>()
+        let byID = Dictionary(next.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for old in systems {
+            let key = MCPConnection.key(for: old.id)
+            guard let new = byID[old.id] else {
+                after[key] = nil
+                invalidated.insert(key)
+                continue
+            }
+            if MCPSource(old) != MCPSource(new) || old.lang != new.lang || old.sid != new.sid
+                || passwords[new.id] != nil || deletingPasswords.contains(old.id) {
+                after[key]?.revision = UUID().uuidString
+                after[key]?.requestedAt = Date().timeIntervalSince1970
+                invalidated.insert(key)
+            }
+        }
+        let knownIDs = Set(systems.map(\.id))
+        for added in next where !knownIDs.contains(added.id) {
+            let key = MCPConnection.key(for: added.id)
+            after[key] = nil // A previously deleted UUID must not revive a stale registration.
+            invalidated.insert(key)
+        }
+        var published = false
+        func publish() throws {
+            if !published && before != after {
+                try bridge.save(after)
+                published = true
+            }
+        }
+        do {
+            if after.count < before.count { try publish() }
+            try vault.changePasswords({ values in
+                for old in systems {
+                    guard let new = byID[old.id], !deletingPasswords.contains(old.id) else {
+                        values[old.credentialKey] = nil
+                        continue
+                    }
+                    if old.credentialKey != new.credentialKey, let value = values.removeValue(forKey: old.credentialKey) {
+                        values[new.credentialKey] = value
+                    }
+                }
+                for (id, password) in passwords {
+                    if let system = byID[id] { values[system.credentialKey] = password }
+                }
+            }) {
+                try publish()
+                try persistSystems(next)
+            }
+        } catch {
+            if published {
+                do { try bridge.save(before) } catch {
+                    throw NSError(domain: "SAPQuickLogin", code: 32, userInfo: [NSLocalizedDescriptionKey: "清单保存失败，DSH 配置回滚失败，请核对同步状态。"])
+                }
+            }
+            throw error
+        }
+        systems = next
+        refreshPasswordFlags()
+        for key in invalidated { mcpTestResults[key] = nil }
+        persistMCPTestResults()
+        refreshMCPStatus()
+    }
+
+    private func loadMCPTestResults() {
+        guard let data = UserDefaults.standard.data(forKey: "mcpTestResults"),
+              let decoded = try? JSONDecoder().decode([String: MCPTestResult].self, from: data) else { return }
+        mcpTestResults = decoded
+    }
+
+    private func persistMCPTestResults() {
+        guard let data = try? JSONEncoder().encode(mcpTestResults) else { return }
+        UserDefaults.standard.set(data, forKey: "mcpTestResults")
     }
 
     func beginBatchEdit() {
@@ -408,42 +660,59 @@ final class SystemStore: ObservableObject {
         guard !selectedSystemIDs.isEmpty else { return }
         let group = batchGroup.trimmingCharacters(in: .whitespacesAndNewlines)
         let client = batchClient.trimmingCharacters(in: .whitespacesAndNewlines)
-        let language = batchLanguage.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let language = batchLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
         let routerHost = batchRouterHost.trimmingCharacters(in: .whitespacesAndNewlines)
         let routerPort = batchRouterPort.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard client.isEmpty || (client.count == 3 && client.allSatisfy(\.isNumber)) else {
-            batchError = "客户端请填三位数字，或留空表示不修改。"
-            return
-        }
-        guard language.isEmpty || language.count == 2 else {
-            batchError = "登录语言请填两位，例如 EN、ZH，或留空表示不修改。"
-            return
-        }
-        guard routerHost.isEmpty || (!routerPort.isEmpty && routerPort.allSatisfy(\.isNumber)) else {
-            batchError = "SAProuter 端口必须是数字。"
+        do {
+            if !client.isEmpty {
+                _ = try ConnectionResolver.normalizedClient(client, allowEmpty: false)
+            }
+            if !language.isEmpty {
+                _ = try ConnectionResolver.normalizedLanguage(language)
+            }
+            if !routerHost.isEmpty {
+                _ = try ConnectionResolver.normalizedRouter(host: routerHost, port: routerPort)
+            }
+        } catch {
+            batchError = error.localizedDescription
             return
         }
 
+        var replacements: [(index: Int, system: SAPSystem)] = []
         for index in systems.indices where selectedSystemIDs.contains(systems[index].id) {
             let old = systems[index]
+            var draft = ConnectionDraft(system: old)
+            if !client.isEmpty { draft.client = client }
+            if !language.isEmpty { draft.language = language }
+            if !routerHost.isEmpty {
+                draft.routerHost = routerHost
+                draft.routerPort = routerPort
+            }
+            guard let resolved = try? ConnectionResolver.resolve(draft, purpose: .launch, allowEmptyUser: true) else {
+                batchError = "系统 \(old.name) 的连接参数无效，请检查后再试。"
+                return
+            }
             var updated = old
             if !group.isEmpty { updated.group = group }
-            if !client.isEmpty { updated.client = client }
-            if !language.isEmpty { updated.lang = language }
-            if !routerHost.isEmpty {
-                updated.routerHost = routerHost
-                updated.routerPort = routerPort.isEmpty ? "3299" : routerPort
-            }
-            if updated.credentialKey != old.credentialKey {
-                if let password = PasswordVault.shared.password(for: old) {
-                    try? PasswordVault.shared.savePassword(password, for: updated)
-                    PasswordVault.shared.deletePassword(for: old)
-                }
-            }
-            systems[index] = updated
+            updated.client = resolved.client
+            updated.lang = resolved.language
+            updated.routerHost = resolved.routerHost
+            updated.routerPort = resolved.routerPort
+            replacements.append((index, updated))
         }
-        save()
+
+        var next = systems
+        for replacement in replacements {
+            next[replacement.index] = replacement.system
+            next[replacement.index].keychainKey = replacement.system.credentialKey
+        }
+        do {
+            try commit(next)
+        } catch {
+            batchError = "批量修改未能保存：\(error.localizedDescription)"
+            return
+        }
         refreshPasswordFlags()
         showBatchEdit = false
         batchError = nil
@@ -455,16 +724,30 @@ final class SystemStore: ObservableObject {
         let (updated, copies) = Self.duplicates(of: systems, selectedIDs: selectedSystemIDs)
         guard let first = copies.first else { return }
         do {
-            try PasswordVault.shared.copyPasswords(for: copies) {
+            try vault.copyPasswords(for: copies) {
                 try persistSystems(updated)
             }
             systems = updated
             selectedSystemIDs = Set(copies.map { $0.copy.id })
             selectedID = first.copy.id
-            showToast(copies.count == 1 ? "已复制 \(first.copy.name)" : "已复制 \(copies.count) 个系统")
+            refreshPasswordFlags()
+            let passwordCount = copies.filter { vault.hasPassword(for: $0.copy) }.count
+            if copies.count == 1 {
+                showToast(passwordCount > 0
+                    ? "已复制 \(first.copy.name)，密码已独立保存"
+                    : "已复制 \(first.copy.name)，未设置密码")
+            } else {
+                showToast("已复制 \(copies.count) 个系统，独立保存了 \(passwordCount) 个密码")
+            }
         } catch {
             errorMessage = "复制失败。\(error.localizedDescription)"
         }
+    }
+
+    func duplicateSystem(_ system: SAPSystem) {
+        selectedSystemIDs = [system.id]
+        selectedID = system.id
+        duplicateSelectedSystems()
     }
 
     static func duplicates(of systems: [SAPSystem], selectedIDs: Set<String>) -> (result: [SAPSystem], copies: [(source: SAPSystem, copy: SAPSystem)]) {
@@ -483,6 +766,8 @@ final class SystemStore: ObservableObject {
             copy.id = UUID().uuidString
             copy.name = "\(baseName)(\(number))"
             copy.isLocalCopy = true
+            copy.origin = .duplicate
+            copy.missingFromLandscape = nil
             copy.keychainKey = copy.credentialKey
             copy.lastUsed = nil
             names.insert(copy.name)
@@ -500,19 +785,44 @@ final class SystemStore: ObservableObject {
     func deleteSelectedSystems() {
         let ids = selectedSystemIDs
         guard !ids.isEmpty else { return }
-        for system in systems where ids.contains(system.id) {
-            PasswordVault.shared.deletePassword(for: system)
+        do {
+            try deleteSystems(ids: ids)
+            showBatchDeleteConfirm = false
+            showToast("已删除 \(ids.count) 个系统")
+        } catch {
+            errorMessage = "删除失败：\(error.localizedDescription)"
         }
-        systems.removeAll { ids.contains($0.id) }
-        selectedSystemIDs = []
-        selectedID = systems.first?.id
+    }
+
+    func deletionMessage(for ids: Set<String>) -> String {
+        let selected = systems.filter { ids.contains($0.id) }
+        let passwordCount = selected.filter(\.isPasswordSaved).count
+        let mcpCount = selected.filter { mcpConnections[MCPConnection.key(for: $0.id)] != nil }.count
+        var parts: [String] = []
+        if !selected.isEmpty { parts.append("\(selected.count) 个系统") }
+        if passwordCount > 0 { parts.append("\(passwordCount) 个已保存密码") }
+        if mcpCount > 0 { parts.append("\(mcpCount) 个 DSH 同步配置") }
+        let target = parts.isEmpty ? "所选条目" : parts.joined(separator: "、")
+        let local = selected.filter { $0.displayOrigin != .sapGUI }.count
+        let warning = local > 0 ? "其中 \(local) 个本地条目无法通过 SAP GUI 导入恢复。" : ""
+        return "将删除 \(target)。\(warning)不会修改 SAP GUI 原始配置。"
+    }
+
+    private func deleteSystems(ids: Set<String>) throws {
+        let removed = systems.filter { ids.contains($0.id) }
+        guard !removed.isEmpty else { return }
+
+        try commit(systems.filter { !ids.contains($0.id) })
+        selectedSystemIDs.subtract(ids)
+        if let selectedID, ids.contains(selectedID) {
+            self.selectedID = selectedSystemIDs.first ?? systems.first?.id
+        }
         if let manageSelectionID, ids.contains(manageSelectionID) {
             self.manageSelectionID = systems.first?.id
         }
-        save()
-        refreshPasswordFlags()
-        showBatchDeleteConfirm = false
-        showToast("已删除 \(ids.count) 个系统")
+        if let selectedGroup, !systems.contains(where: { $0.group == selectedGroup }) {
+            self.selectedGroup = nil
+        }
     }
 
     func ensureSelectionVisible() {
@@ -522,51 +832,42 @@ final class SystemStore: ObservableObject {
     }
 
     func hasPassword(for system: SAPSystem) -> Bool {
-        PasswordVault.shared.hasPassword(for: system)
+        vault.hasPassword(for: system)
     }
 
     func load() {
-        if let data = try? Data(contentsOf: storeURL),
-           let decoded = try? JSONDecoder().decode([SAPSystem].self, from: data),
-           !decoded.isEmpty {
-            systems = decoded
-            refreshPasswordFlags()
-        } else {
+        guard FileManager.default.fileExists(atPath: storeURL.path) else {
             importFromLandscape(silent: true)
+            return
         }
-
+        let decoded: [SAPSystem]
+        do {
+            let data = try Data(contentsOf: storeURL)
+            decoded = try JSONDecoder().decode([SAPSystem].self, from: data)
+        } catch {
+            backupStoreFile(reason: "unreadable")
+            systems = []
+            errorMessage = "系统清单无法读取，原文件已保留备份。你可以从 SAP GUI 重新导入。"
+            return
+        }
+        var values = decoded
+        let migrated = migrateOrigins(in: &values)
+        systems = values
+        if migrated {
+            backupStoreFile(reason: "origin-migration")
+            do {
+                try persistSystems(systems)
+            } catch {
+                errorMessage = "系统清单来源标记未能保存：\(error.localizedDescription)"
+            }
+        }
+        refreshPasswordFlags()
     }
 
     func importFromLandscape(silent: Bool = false) {
         do {
             let imported = try LandscapeImporter.load()
-            let previous = Dictionary(uniqueKeysWithValues: systems.map { ($0.id, $0) })
-            let importedIDs = Set(imported.map(\.id))
-            let localCopies = systems.filter { $0.isLocalCopy == true && !importedIDs.contains($0.id) }
-            systems = imported.map { item in
-                var updated = item
-                if let old = previous[item.id] {
-                    updated.name = old.name
-                    updated.client = old.client
-                    if let oldRouterHost = old.routerHost, !oldRouterHost.isEmpty {
-                        updated.routerHost = oldRouterHost
-                        updated.routerPort = old.routerPort
-                    }
-                    updated.lastUsed = old.lastUsed
-                }
-                updated.isPasswordSaved = PasswordVault.shared.hasPassword(for: item)
-                return updated
-            } + localCopies
-            if let selectedID, !systems.contains(where: { $0.id == selectedID }) {
-                self.selectedID = nil
-            }
-            if let selectedGroup, !systems.contains(where: { $0.group == selectedGroup }) {
-                self.selectedGroup = nil
-            }
-            save()
-            if !silent {
-                showToast("已从 SAP GUI 导入 \(systems.count) 个系统")
-            }
+            try applyLandscapeImport(imported, silent: silent)
         } catch {
             if !silent {
                 errorMessage = error.localizedDescription
@@ -574,8 +875,96 @@ final class SystemStore: ObservableObject {
         }
     }
 
+    func requestImportFromLandscape() {
+        do {
+            let imported = try LandscapeImporter.load()
+            let preview = SystemMerge.merge(existing: systems, imported: imported)
+            pendingLandscapeImport = PendingLandscapeImport(
+                imported: imported,
+                addedCount: preview.addedCount,
+                updatedCount: preview.updatedCount,
+                preservedCount: preview.preservedCount,
+                missingCount: preview.missingCount
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func confirmLandscapeImport() {
+        guard let pending = pendingLandscapeImport else { return }
+        pendingLandscapeImport = nil
+        do {
+            try applyLandscapeImport(pending.imported, silent: false)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func applyLandscapeImport(_ imported: [SAPSystem], silent: Bool) throws {
+        let merge = SystemMerge.merge(existing: systems, imported: imported)
+        if silent {
+            try persistSystems(merge.systems)
+            systems = merge.systems
+            refreshPasswordFlags()
+        } else {
+            try commit(merge.systems)
+        }
+        if !silent {
+            var message = "已从 SAP GUI 导入：新增 \(merge.addedCount)，更新 \(merge.updatedCount)，保留 \(merge.preservedCount)"
+            if merge.missingCount > 0 {
+                message += "，清单中已不存在 \(merge.missingCount)"
+            }
+            showToast(message)
+        }
+    }
+
+    @discardableResult
+    private func migrateOrigins(in values: inout [SAPSystem]) -> Bool {
+        guard values.contains(where: { $0.origin == nil || $0.origin == .unknown }) else { return false }
+        let landscapeIDs: Set<String>? = {
+            guard let imported = try? LandscapeImporter.load() else { return nil }
+            return Set(imported.map(\.id))
+        }()
+        var changed = false
+        for index in values.indices where values[index].origin == nil {
+            if values[index].isLocalCopy == true {
+                values[index].origin = .duplicate
+            } else if let landscapeIDs, landscapeIDs.contains(values[index].id) {
+                values[index].origin = .sapGUI
+            } else if landscapeIDs != nil {
+                values[index].origin = .manual
+            } else {
+                values[index].origin = .unknown
+            }
+            changed = true
+        }
+        if let landscapeIDs {
+            for index in values.indices
+                where values[index].origin == .unknown
+                && values[index].isLocalCopy != true
+                && !landscapeIDs.contains(values[index].id) {
+                values[index].origin = .manual
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    private func backupStoreFile(reason: String) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let folder = storeURL.deletingLastPathComponent()
+            .appendingPathComponent("Backups/\(reason)-\(formatter.string(from: Date()))", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        let destination = folder.appendingPathComponent("systems.json")
+        try? FileManager.default.copyItem(at: storeURL, to: destination)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+    }
+
     func save() {
-        try? persistSystems(systems)
+        do { try persistSystems(systems) } catch { errorMessage = error.localizedDescription }
     }
 
     private func persistSystems(_ values: [SAPSystem]) throws {
@@ -586,126 +975,80 @@ final class SystemStore: ObservableObject {
 
     func refreshPasswordFlags() {
         for index in systems.indices {
-            systems[index].isPasswordSaved = PasswordVault.shared.hasPassword(for: systems[index])
+            systems[index].isPasswordSaved = vault.hasPassword(for: systems[index])
         }
     }
 
     func migrateKeychainIfNeeded() {
-        guard PasswordVault.shared.isUnlocked else { return }
+        guard vault.isUnlocked else { return }
         for system in systems {
-            guard PasswordVault.shared.password(for: system) == nil,
+            guard vault.password(for: system) == nil,
                   KeychainStore.hasPassword(for: system),
                   let legacyPassword = KeychainStore.password(for: system) else { continue }
-            try? PasswordVault.shared.savePassword(legacyPassword, for: system)
-            KeychainStore.deletePassword(for: system)
+            do {
+                try commit(systems, passwords: [system.id: legacyPassword])
+                KeychainStore.deletePassword(for: system)
+            } catch { errorMessage = error.localizedDescription; return }
         }
         refreshPasswordFlags()
     }
 
     func savePassword(_ password: String, for system: SAPSystem) throws {
-        try PasswordVault.shared.savePassword(password, for: system)
-        refreshPasswordFlags()
+        guard systems.contains(where: { $0.credentialKey == system.credentialKey }) else { throw MCPSyncError.needsReview }
+        try commit(systems, passwords: [system.id: password])
         showToast("密码已保存到加密密码库")
     }
 
     func updateSystemSettings(for system: SAPSystem, name: String, client: String, routerHost: String, routerPort: String, user: String, language: String, password: String?) throws {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedClient = client.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedRouterHost = routerHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedRouterPort = routerPort.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedUser = user.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedLanguage = language.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        guard !trimmedName.isEmpty else {
-            throw NSError(domain: "SAPQuickLogin", code: 3, userInfo: [NSLocalizedDescriptionKey: "显示名称不能为空。"])
-        }
-        guard trimmedClient.isEmpty || (trimmedClient.count == 3 && trimmedClient.allSatisfy(\.isNumber)) else {
-            throw NSError(domain: "SAPQuickLogin", code: 4, userInfo: [NSLocalizedDescriptionKey: "客户端请填三位数字，例如 800；留空表示默认。"])
-        }
-        guard trimmedRouterHost.isEmpty || !trimmedRouterPort.isEmpty else {
-            throw NSError(domain: "SAPQuickLogin", code: 5, userInfo: [NSLocalizedDescriptionKey: "填写 SAProuter 地址时，端口不能为空（默认 3299）。"])
-        }
-        guard trimmedRouterPort.isEmpty || trimmedRouterPort.allSatisfy(\.isNumber) else {
-            throw NSError(domain: "SAPQuickLogin", code: 6, userInfo: [NSLocalizedDescriptionKey: "SAProuter 端口必须是数字。"])
-        }
-        guard !trimmedUser.isEmpty else {
-            throw NSError(domain: "SAPQuickLogin", code: 1, userInfo: [NSLocalizedDescriptionKey: "SAP 用户不能为空。"])
-        }
-        guard trimmedLanguage.count == 2 else {
-            throw NSError(domain: "SAPQuickLogin", code: 2, userInfo: [NSLocalizedDescriptionKey: "登录语言请填两位代码，例如 EN、ZH、DE。"])
-        }
         guard let index = systems.firstIndex(where: { $0.id == system.id }) else { return }
         let previous = systems[index]
+        var draft = ConnectionDraft(system: previous)
+        draft.name = name
+        draft.client = client
+        draft.routerHost = routerHost
+        draft.routerPort = routerPort
+        draft.user = user
+        draft.language = language
+        let resolved = try ConnectionResolver.resolve(draft, purpose: .launch, allowEmptyUser: false)
         var updated = previous
-        updated.name = trimmedName
-        updated.client = trimmedClient
-        updated.routerHost = trimmedRouterHost.isEmpty ? nil : trimmedRouterHost
-        updated.routerPort = trimmedRouterHost.isEmpty ? nil : (trimmedRouterPort.isEmpty ? "3299" : trimmedRouterPort)
-        updated.user = trimmedUser
-        updated.lang = trimmedLanguage
+        updated.name = resolved.name
+        updated.client = resolved.client
+        updated.routerHost = resolved.routerHost
+        updated.routerPort = resolved.routerPort
+        updated.user = resolved.user
+        updated.lang = resolved.language
         updated.keychainKey = updated.credentialKey
 
-        do {
-            if let password, !password.isEmpty {
-                try PasswordVault.shared.savePassword(password, for: updated)
-                if previous.credentialKey != updated.credentialKey {
-                    PasswordVault.shared.deletePassword(for: previous)
-                }
-            } else if previous.credentialKey != updated.credentialKey,
-                      let existingPassword = PasswordVault.shared.password(for: previous) {
-                try PasswordVault.shared.savePassword(existingPassword, for: updated)
-                PasswordVault.shared.deletePassword(for: previous)
-            }
-            systems[index] = updated
-            save()
-            refreshPasswordFlags()
-            showToast("系统设置已保存")
-        } catch {
-            systems[index] = previous
-            throw error
-        }
+        var next = systems
+        next[index] = updated
+        var changes = [String: String]()
+        if let password, !password.isEmpty { changes[updated.id] = password }
+        try commit(next, passwords: changes)
+        showToast("系统设置已保存")
     }
 
     func deletePassword(for system: SAPSystem) {
-        PasswordVault.shared.deletePassword(for: system)
-        refreshPasswordFlags()
         do {
-            let files = MCPBridgeFiles.local
-            var connections = try files.connections()
-            let key = MCPConnection.key(for: system.id)
-            if connections[key] != nil {
-                connections[key]?.revision = UUID().uuidString
-                try files.save(connections)
-                refreshMCPStatus()
-            }
+            try commit(systems, deletingPasswords: [system.id])
             showToast("已从加密密码库移除密码")
         } catch {
-            errorMessage = "无法刷新 DSH 的 MCP 连接。\(error.localizedDescription)"
+            if showManagePasswords { manageError = error.localizedDescription }
+            else { errorMessage = error.localizedDescription }
         }
     }
 
     func deleteSystem(_ system: SAPSystem) {
-        guard let index = systems.firstIndex(where: { $0.id == system.id }) else { return }
-        PasswordVault.shared.deletePassword(for: system)
-        systems.remove(at: index)
-        showDeleteSystemConfirm = false
-        showMenuDeleteSystemConfirm = false
-        if menuEditingSystem?.id == system.id {
-            menuEditingSystem = nil
+        do {
+            try deleteSystems(ids: [system.id])
+            showDeleteSystemConfirm = false
+            showMenuDeleteSystemConfirm = false
+            if menuEditingSystem?.id == system.id {
+                menuEditingSystem = nil
+            }
+            showToast("已删除 \(system.name)")
+        } catch {
+            errorMessage = "删除失败：\(error.localizedDescription)"
         }
-
-        selectedSystemIDs.remove(system.id)
-        if selectedID == system.id {
-            selectedID = selectedSystemIDs.first ?? systems.first?.id
-        }
-        if manageSelectionID == system.id {
-            manageSelectionID = systems.first?.id
-        }
-        if let selectedGroup, !systems.contains(where: { $0.group == selectedGroup }) {
-            self.selectedGroup = nil
-        }
-        save()
-        refreshPasswordFlags()
-        showToast("已删除 \(system.name)")
     }
 
     func requestLaunch(_ system: SAPSystem) {
@@ -722,12 +1065,12 @@ final class SystemStore: ObservableObject {
     }
 
     private func launchInBackground(_ system: SAPSystem) {
-        guard PasswordVault.shared.isUnlocked else {
+        guard vault.isUnlocked else {
             errorMessage = "密码库已锁定，请先解锁。"
             toast = nil
             return
         }
-        guard let password = PasswordVault.shared.password(for: system) else {
+        guard let password = vault.password(for: system) else {
             passwordDraft = ""
             passwordError = nil
             passwordPrompt = system
@@ -783,52 +1126,46 @@ final class SystemStore: ObservableObject {
     }
 
     func addSystemFromForm() throws {
-        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sid = newSid.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let host = newHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        let port = newPort.trimmingCharacters(in: .whitespacesAndNewlines)
-        let client = newClient.trimmingCharacters(in: .whitespacesAndNewlines)
-        let user = newUser.trimmingCharacters(in: .whitespacesAndNewlines)
-        let language = (newLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "EN" : newLanguage.trimmingCharacters(in: .whitespacesAndNewlines)).uppercased()
-        let group = newGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "其他" : newGroup.trimmingCharacters(in: .whitespacesAndNewlines)
-        let routerHost = newRouterHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        let routerPort = newRouterPort.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard !name.isEmpty else { throw NSError(domain: "SAPQuickLogin", code: 20, userInfo: [NSLocalizedDescriptionKey: "显示名称不能为空。"]) }
-        guard !sid.isEmpty else { throw NSError(domain: "SAPQuickLogin", code: 21, userInfo: [NSLocalizedDescriptionKey: "SID 不能为空。"]) }
-        guard !host.isEmpty else { throw NSError(domain: "SAPQuickLogin", code: 22, userInfo: [NSLocalizedDescriptionKey: "服务器地址不能为空。"]) }
-        guard !port.isEmpty, port.allSatisfy(\.isNumber) else { throw NSError(domain: "SAPQuickLogin", code: 23, userInfo: [NSLocalizedDescriptionKey: "服务器端口必须是数字。"]) }
-        guard client.isEmpty || (client.count == 3 && client.allSatisfy(\.isNumber)) else { throw NSError(domain: "SAPQuickLogin", code: 24, userInfo: [NSLocalizedDescriptionKey: "客户端请填三位数字，或留空。"]) }
-        guard language.count == 2 else { throw NSError(domain: "SAPQuickLogin", code: 25, userInfo: [NSLocalizedDescriptionKey: "登录语言请填两位，例如 EN、ZH。"]) }
-        guard routerHost.isEmpty || (!routerPort.isEmpty && routerPort.allSatisfy(\.isNumber)) else { throw NSError(domain: "SAPQuickLogin", code: 26, userInfo: [NSLocalizedDescriptionKey: "SAProuter 端口必须是数字，默认 3299。"]) }
+        let group = newGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "其他"
+            : newGroup.trimmingCharacters(in: .whitespacesAndNewlines)
+        var draft = ConnectionDraft()
+        draft.name = newName
+        draft.sid = newSid
+        draft.host = newHost
+        draft.port = newPort
+        draft.client = newClient
+        draft.user = newUser
+        draft.language = newLanguage
+        draft.systemName = newSid
+        draft.routerHost = newRouterHost
+        draft.routerPort = newRouterPort
+        let resolved = try ConnectionResolver.resolve(draft, purpose: .launch, allowEmptyUser: true)
+        try ConnectionResolver.validateNewSID(resolved.sid)
 
         let id = UUID().uuidString
         var system = SAPSystem(
             id: id,
-            name: name,
-            sid: sid,
-            host: host,
-            port: port,
-            client: client,
-            user: user,
-            lang: language,
-            systemName: sid,
+            name: resolved.name,
+            sid: resolved.sid,
+            host: resolved.host,
+            port: resolved.port,
+            client: resolved.client,
+            user: resolved.user,
+            lang: resolved.language,
+            systemName: resolved.sid,
             group: group,
             keychainKey: "",
-            routerHost: routerHost.isEmpty ? nil : routerHost,
-            routerPort: routerHost.isEmpty ? nil : (routerPort.isEmpty ? "3299" : routerPort)
+            routerHost: resolved.routerHost,
+            routerPort: resolved.routerPort,
+            origin: .manual
         )
-        system.keychainKey = "com.jt.sapquicklogin.\(id).\(client.isEmpty ? "default" : client).\(user.isEmpty ? "default" : user)"
+        system.keychainKey = "com.jt.sapquicklogin.\(id).\(resolved.client.isEmpty ? "default" : resolved.client).\(resolved.user.isEmpty ? "default" : resolved.user)"
 
-        if !newPassword.isEmpty {
-            try PasswordVault.shared.savePassword(newPassword, for: system)
-        }
-        systems.append(system)
+        try commit(systems + [system], passwords: newPassword.isEmpty ? [:] : [system.id: newPassword])
         selectedID = system.id
         manageSelectionID = system.id
-        save()
-        refreshPasswordFlags()
-        showToast("已新增 \(name)")
+        showToast("已新增 \(resolved.name)")
     }
 
     func moveSystemToGroup(id: String, group: String) {

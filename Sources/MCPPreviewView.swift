@@ -1,13 +1,25 @@
 import SwiftUI
 
+private final class MCPPreviewState: ObservableObject {
+    @Published var isExpanded = false
+}
+
 struct MCPSyncView: View {
     @EnvironmentObject private var store: SystemStore
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var form: MCPForm
+    @StateObject private var previewState = MCPPreviewState()
 
     private var urlIsValid: Bool { MCPConnection.validatedURL(form.url) != nil }
     private var clientIsValid: Bool {
         MCPConnection.validClient(form.client.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private var validationError: String? {
+        do {
+            _ = try ConnectionResolver.resolveMCP(form.system, client: form.client)
+            return nil
+        } catch { return error.localizedDescription }
     }
 
     var body: some View {
@@ -53,13 +65,25 @@ struct MCPSyncView: View {
                 .padding(8)
             }
 
+            DisclosureGroup("MCP 配置预览", isExpanded: $previewState.isExpanded) {
+                VStack(alignment: .leading, spacing: 7) {
+                    DSHParameters(system: form.system, client: form.client, url: form.url)
+                    Text(form.system.isPasswordSaved ? "使用已保存密码" : "尚未保存密码")
+                }
+                .padding(.top, 6)
+            }
+            .font(.system(size: 11))
+
             Text("DSH 使用此系统的已保存账号和密码，权限为只读。")
                 .foregroundStyle(.secondary)
-            if let error = form.error {
+            if let error = validationError ?? form.error {
                 Text(error).foregroundStyle(.red)
             } else if !store.mcpBridgeOnline {
                 Text("DSH 同步插件上线后会读取此设置。")
                     .foregroundStyle(.secondary)
+            } else if form.system.user.isEmpty {
+                Text("请先为这个系统设置 SAP 用户。")
+                    .foregroundStyle(.red)
             } else if !form.system.isPasswordSaved {
                 Text("请到「管理密码」保存此系统的密码。")
                     .foregroundStyle(.secondary)
@@ -71,14 +95,14 @@ struct MCPSyncView: View {
                     .keyboardShortcut(.cancelAction)
                 Button("同步到 DSH") {
                     do {
-                        try store.saveMCP(for: form.system, url: form.url, client: form.client)
+                        try store.saveMCP(for: form.system, url: form.url, client: form.client, forceNewRevision: true)
                         dismiss()
                     } catch {
                         form.error = error.localizedDescription
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!urlIsValid || !clientIsValid)
+                .disabled(!urlIsValid || validationError != nil)
             }
         }
         .padding(24)

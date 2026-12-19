@@ -8,25 +8,86 @@ struct SIDBadge: View {
 
     var body: some View {
         Text(sid)
-            .font(.system(size: compact ? 8 : 9, weight: .bold, design: .monospaced))
-            .foregroundStyle(selected ? Color.white : Color(red: 0.25, green: 0.36, blue: 0.47))
-            .frame(width: compact ? 26 : 30, height: compact ? 26 : 30)
+            .font(.system(size: compact ? 9 : 10, weight: .bold, design: .monospaced))
+            .foregroundStyle(selected ? Theme.accent : Theme.detail)
+            .frame(width: compact ? 32 : 34, height: compact ? 26 : 30)
             .background(
                 RoundedRectangle(cornerRadius: compact ? 7 : 8)
-                    .fill(selected ? Color.white.opacity(0.18) : Color(red: 0.93, green: 0.95, blue: 0.97))
+                    .fill(selected ? Theme.selectedBadge : Theme.searchBackground)
             )
+    }
+}
+
+struct SourceMark: View {
+    let origin: SystemOrigin
+    var body: some View {
+        Text(origin == .manual ? "手动" : origin == .duplicate ? "副本" : origin.title)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(Theme.detail)
+            .lineLimit(1)
+            .layoutPriority(1)
+            .help(origin.title)
+            .accessibilityLabel(origin.title)
+    }
+}
+
+extension MCPDisplayState {
+    var tint: Color {
+        switch self {
+        case .verified: return Theme.green
+        case .needsReview, .needsCredential, .unconfirmed: return Theme.amber
+        case .failed, .testFailed: return Theme.error
+        case .loaded, .syncing, .testing: return Theme.accent
+        case .notSynced, .waitingForDSH: return Theme.detail
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .loaded: return "link"
+        case .verified: return "checkmark.circle.fill"
+        case .needsReview, .needsCredential, .unconfirmed: return "exclamationmark.triangle"
+        case .failed, .testFailed: return "xmark.circle"
+        case .waitingForDSH: return "clock"
+        case .syncing, .testing: return "arrow.triangle.2.circlepath"
+        case .notSynced: return "plus"
+        }
+    }
+}
+
+struct MCPIndicator: View {
+    let state: MCPDisplayState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if !reduceMotion && (state == .syncing || state == .testing) {
+                ProgressView().controlSize(.mini).frame(width: 12, height: 12)
+            } else {
+                Image(systemName: state.symbol).frame(width: 12)
+            }
+            Text(state == .loaded ? "已加载" : state.title)
+        }
+        .font(.system(size: 10.5, weight: .medium))
+        .foregroundStyle(state.tint)
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("DSH MCP 同步状态")
+        .accessibilityValue(state.title)
     }
 }
 
 struct KeyStatusIcon: View {
     let saved: Bool
-    var selected: Bool = false
     var size: CGFloat = 12
 
     var body: some View {
-        Image(systemName: saved ? "key.fill" : "key")
+        Image(systemName: saved ? "key.fill" : "key.slash")
             .font(.system(size: size, weight: .medium))
-            .foregroundStyle(selected ? Color.white : (saved ? Theme.green : Color.secondary.opacity(0.55)))
+            .foregroundStyle(Theme.detail)
+            .frame(width: 16)
+            .accessibilityLabel(saved ? "已保存密码" : "未保存密码")
             .help(saved ? "已保存密码" : "未保存密码")
     }
 }
@@ -43,10 +104,10 @@ struct LayoutSwitch: View {
                     Image(systemName: item == .compact ? "list.bullet" : "sidebar.left")
                         .font(.system(size: 12, weight: .medium))
                         .frame(width: 22, height: 22)
-                        .foregroundStyle(layout == item ? Theme.accent : Color.secondary)
+                        .foregroundStyle(layout == item ? Theme.accent : Theme.detail)
                         .background(
                             RoundedRectangle(cornerRadius: 5)
-                                .fill(layout == item ? Color(nsColor: .windowBackgroundColor) : Color.clear)
+                                .fill(layout == item ? Theme.window : Color.clear)
                                 .shadow(color: layout == item ? .black.opacity(0.08) : .clear, radius: 1, y: 1)
                         )
                 }
@@ -55,7 +116,7 @@ struct LayoutSwitch: View {
             }
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.055)))
+        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.searchBackground))
     }
 }
 
@@ -68,9 +129,10 @@ struct SearchBar: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.detail)
 
-            TextField("搜索系统、SID、服务器…", text: $text)
+            TextField("搜索系统、SID、服务器…", text: $text, prompt: Text("搜索系统、SID、服务器…").foregroundColor(Theme.detail))
+                .foregroundStyle(Theme.text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .focused(focused)
@@ -82,19 +144,19 @@ struct SearchBar: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.detail)
                 }
                 .buttonStyle(.plain)
             }
 
             Text("⌘K")
                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.detail)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 3)
                 .background(
                     RoundedRectangle(cornerRadius: 4)
-                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.7))
+                        .fill(Theme.window.opacity(0.7))
                         .overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.line, lineWidth: 1))
                 )
         }
@@ -103,7 +165,7 @@ struct SearchBar: View {
         .background(RoundedRectangle(cornerRadius: 9).fill(Theme.searchBackground))
         .overlay(
             RoundedRectangle(cornerRadius: 9)
-                .stroke(focused.wrappedValue ? Theme.accent.opacity(0.38) : Color.clear, lineWidth: 1)
+                .stroke(focused.wrappedValue ? Theme.accent.opacity(0.75) : Color.clear, lineWidth: 1)
         )
     }
 }
@@ -134,26 +196,28 @@ struct StatusBar: View {
             statusButton("修改", icon: "pencil", action: onEdit)
                 .disabled(selectedCount == 0)
                 .opacity(selectedCount == 0 ? 0.4 : 1)
-            statusButton("复制", icon: "doc.on.doc", action: onCopy)
+            statusButton("复制系统", icon: "doc.on.doc", action: onCopy)
                 .disabled(selectedCount == 0)
                 .opacity(selectedCount == 0 ? 0.4 : 1)
-            statusButton("删除", icon: "trash", action: onDelete, color: .red)
+            statusButton("删除", icon: "trash", action: onDelete, color: Theme.error)
                 .disabled(selectedCount == 0)
                 .opacity(selectedCount == 0 ? 0.4 : 1)
             statusButton("管理密码", icon: "key", action: onManage)
             statusButton("重新导入", icon: "arrow.clockwise", action: onReimport)
         }
         .font(.system(size: 10.5))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Theme.detail)
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.18))
+        .background(Theme.window.opacity(0.18))
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
-    private func statusButton(_ title: String, icon: String, action: @escaping () -> Void, color: Color = .primary) -> some View {
+    private func statusButton(_ title: String, icon: String, action: @escaping () -> Void, color: Color = Theme.text) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .buttonStyle(.plain)
         .font(.system(size: 10.5))
@@ -171,7 +235,7 @@ struct TitleBar: View {
         ZStack {
             Text("SAP 快捷登录")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Theme.text)
 
             HStack(spacing: 4) {
                 Spacer()
@@ -182,13 +246,13 @@ struct TitleBar: View {
                         .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.detail)
                 .help("管理密码")
             }
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.16))
+        .background(Theme.window.opacity(0.16))
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
@@ -205,10 +269,10 @@ struct EmptyState: View {
                 .padding(.bottom, 5)
             Text(title)
                 .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Theme.text)
             Text(message)
                 .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.detail)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 280)
         }
@@ -222,6 +286,11 @@ struct ConnectionCopyActions: View {
     let system: SAPSystem
 
     var body: some View {
+        Button("复制系统") {
+            guard let current = store.systems.first(where: { $0.id == system.id }) else { return }
+            store.duplicateSystem(current)
+        }
+        Divider()
         Button("复制连接信息") {
             guard let current = store.systems.first(where: { $0.id == system.id }) else { return }
             let copied = ConnectionClipboard.shared.copyConnection(current)

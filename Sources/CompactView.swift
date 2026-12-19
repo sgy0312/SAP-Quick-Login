@@ -68,7 +68,7 @@ struct CompactView: View {
                 onCopy: { store.duplicateSelectedSystems() },
                 onDelete: { store.showBatchDeleteConfirm = true },
                 onManage: onManage,
-                onReimport: { store.importFromLandscape() }
+                onReimport: { store.requestImportFromLandscape() }
             )
         }
         .background(Color.clear)
@@ -86,16 +86,16 @@ struct GroupHeaderView: View {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary.opacity(0.7))
+                    .foregroundStyle(Theme.detail)
                     .rotationEffect(.degrees(collapsed ? -90 : 0))
                     .frame(width: 11)
                 Text(name)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.detail)
                 Spacer()
                 Text("\(count)")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary.opacity(0.75))
+                    .foregroundStyle(Theme.detail)
                     .monospacedDigit()
             }
             .padding(.horizontal, 16)
@@ -104,11 +104,12 @@ struct GroupHeaderView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.18))
+        .background(Theme.window.opacity(0.18))
     }
 }
 
 struct CompactRow: View {
+    @EnvironmentObject private var store: SystemStore
     let system: SAPSystem
     let selected: Bool
     var onSelect: () -> Void
@@ -118,24 +119,36 @@ struct CompactRow: View {
             SIDBadge(sid: system.sid, selected: selected)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(system.name)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(selected ? Color.white : Color.primary)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(system.name)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(system.name)
+                    if system.displayOrigin != .sapGUI {
+                        SourceMark(origin: system.displayOrigin)
+                    }
+                }
                 Text("\(system.sidClient) · \(system.server) · \(system.displayUser) · \(system.lang)")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(selected ? Color.white.opacity(0.74) : Color.secondary)
+                    .foregroundStyle(Theme.detail)
                     .lineLimit(1)
             }
 
             Spacer(minLength: 8)
 
-            KeyStatusIcon(saved: system.isPasswordSaved, selected: selected)
+            let state = store.mcpDisplayState(for: system)
+            if state != .notSynced {
+                MCPIndicator(state: state)
+                    .help("\(state.title) · \(store.mcpDSHStatusText(for: system))")
+            }
+            KeyStatusIcon(saved: system.isPasswordSaved)
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 50)
         .contentShape(Rectangle())
-        .background(selected ? Theme.accent : Color.clear)
+        .background(RowSelection(selected: selected))
         .onTapGesture {
             onSelect()
         }

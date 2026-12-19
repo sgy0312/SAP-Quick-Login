@@ -21,25 +21,20 @@ enum LaunchError: LocalizedError {
 }
 
 struct Launcher {
-    static func connectionString(for system: SAPSystem, password: String) -> String {
-        var value = "conn="
-        if let routerHost = system.routerHost, !routerHost.isEmpty {
-            let routerPort = system.routerPort?.isEmpty == false ? system.routerPort! : "3299"
-            value += "/H/\(routerHost)/S/\(routerPort)"
-        }
-        value += "/H/\(system.host)/S/\(system.port)&user=\(system.user)&lang=\(system.lang)&systemName=\(system.systemName)&expert=true"
-        if !system.client.isEmpty {
-            value += "&clnt=\(system.client)"
-        }
-        value += "&pass=\(password)"
-        return value
+    static func connectionString(for system: SAPSystem, password: String) throws -> String {
+        let resolved = try ConnectionResolver.resolve(
+            ConnectionDraft(system: system),
+            purpose: .launch,
+            allowEmptyUser: false
+        )
+        return ConnectionResolver.launchConnectionString(resolved, password: password)
     }
 
     static func launch(system: SAPSystem, password: String) throws {
         guard !system.user.isEmpty else { throw LaunchError.missingUser }
         guard !password.contains("&") else { throw LaunchError.unsupportedAmpersand }
 
-        let connection = connectionString(for: system, password: password)
+        let connection = try connectionString(for: system, password: password)
         let fileURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("sapquicklogin-\(UUID().uuidString).sapc")
 

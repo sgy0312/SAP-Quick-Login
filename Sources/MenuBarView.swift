@@ -12,7 +12,7 @@ struct MenuBarView: View {
     var body: some View {
         ZStack {
             GlassShelfBackground(cornerRadius: 16)
-            Color(nsColor: .windowBackgroundColor).opacity(0.78)
+            Theme.window.opacity(ShelfGlass.reduceTransparency ? 1 : 0.92)
             if !vault.isUnlocked {
                 VaultGateView(vault: vault, store: store, compact: true)
                     .frame(width: 380, height: 420)
@@ -25,24 +25,13 @@ struct MenuBarView: View {
 
     private var unlockedContent: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("SAP 快捷登录")
-                    .font(.system(size: 12, weight: .semibold))
-                Spacer()
-                Button {
-                    openMainWindow()
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 12))
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("打开主窗口")
-            }
-            .padding(.horizontal, 13)
-            .frame(height: 40)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+            Text("SAP 快捷登录")
+                .foregroundStyle(Theme.text)
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 13)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 40)
+                .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
 
             SearchBar(text: $store.searchText, focused: $searchFocused) {
                 if let id = store.menuBarSelectedID,
@@ -145,15 +134,15 @@ struct MenuBarView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 10))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.detail)
             }
             .font(.system(size: 10))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Theme.detail)
             .padding(.horizontal, 11)
             .frame(height: 34)
             .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
         }
-        .frame(width: 380, height: 500)
+        .frame(width: 410, height: 500)
         .background(Color.clear)
         .onAppear {
             store.menuBarSelectedID = nil
@@ -168,6 +157,12 @@ struct MenuBarView: View {
                 if !window.isVisible { store.menuBarSelectedID = nil }
             }
         }
+        .task {
+            while !Task.isCancelled {
+                store.refreshMCPStatus()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
         .alert("删除系统？", isPresented: $store.showMenuDeleteSystemConfirm) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
@@ -176,7 +171,7 @@ struct MenuBarView: View {
                 }
             }
         } message: {
-            Text("会从 App 列表中移除，并删除加密库中对应密码；不会修改 SAP GUI 配置。")
+            Text(store.deletionMessage(for: Set([store.selectedSystem?.id].compactMap { $0 })))
         }
     }
 
@@ -299,12 +294,12 @@ struct MenuBarEditView: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.detail)
             }
 
             Text("\(system.sidClient) · \(system.server)")
                 .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.detail)
 
             TextField("显示名称", text: $store.menuEditName)
                 .textFieldStyle(.roundedBorder)
@@ -313,7 +308,7 @@ struct MenuBarEditView: View {
             HStack(spacing: 8) {
                 Text("客户端")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.detail)
                 Spacer()
                 TextField("默认", text: $store.menuEditClient)
                     .textFieldStyle(.roundedBorder)
@@ -324,7 +319,7 @@ struct MenuBarEditView: View {
             HStack(spacing: 6) {
                 Text("SAProuter")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.detail)
                 Spacer()
                 TextField("主机（可留空）", text: $store.menuEditRouterHost)
                     .textFieldStyle(.roundedBorder)
@@ -342,7 +337,7 @@ struct MenuBarEditView: View {
             HStack(spacing: 8) {
                 Text("登录语言")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.detail)
                 Spacer()
                 TextField("EN", text: $store.menuEditLanguage)
                     .textFieldStyle(.roundedBorder)
@@ -353,7 +348,7 @@ struct MenuBarEditView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("新密码（留空不修改）")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.detail)
                 SecureField("", text: $store.menuEditPassword)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12))
@@ -375,8 +370,9 @@ struct MenuBarEditView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.detail)
                 Spacer()
+                ConnectionPreview(draft: store.editDraft(for: system, menu: true), original: system)
                 Button("保存") {
                     store.saveMenuEdit()
                     if store.menuEditError == nil {
@@ -384,7 +380,6 @@ struct MenuBarEditView: View {
                     }
                 }
                     .buttonStyle(.borderedProminent)
-                    .disabled(store.menuEditUser.isEmpty || store.menuEditLanguage.count != 2)
             }
         }
         .padding(16)
@@ -392,6 +387,7 @@ struct MenuBarEditView: View {
 }
 
 struct MenuBarRow: View {
+    @EnvironmentObject private var store: SystemStore
     let system: SAPSystem
     let selected: Bool
 
@@ -399,21 +395,35 @@ struct MenuBarRow: View {
         HStack(spacing: 9) {
             SIDBadge(sid: system.sid, selected: selected, compact: true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(system.name)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(selected ? Color.white : Color.primary)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(system.name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(system.name)
+                    if system.displayOrigin != .sapGUI {
+                        SourceMark(origin: system.displayOrigin)
+                    }
+                }
                 Text("\(system.sidClient) · \(system.server) · \(system.displayUser) · \(system.lang)")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(selected ? Color.white.opacity(0.74) : Color.secondary)
+                    .foregroundStyle(Theme.detail)
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help("\(system.sidClient) · \(system.server) · \(system.displayUser) · \(system.lang)")
             }
             Spacer(minLength: 4)
-            KeyStatusIcon(saved: system.isPasswordSaved, selected: selected, size: 11)
+            let state = store.mcpDisplayState(for: system)
+            if state != .notSynced {
+                MCPIndicator(state: state)
+                    .help("\(state.title) · \(store.mcpDSHStatusText(for: system))")
+            }
+            KeyStatusIcon(saved: system.isPasswordSaved, size: 11)
         }
         .padding(.horizontal, 13)
-        .frame(minHeight: 44)
+        .frame(minHeight: 50)
         .contentShape(Rectangle())
-        .background(selected ? Theme.accent : Color.clear)
+        .background(RowSelection(selected: selected))
     }
 }

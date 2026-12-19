@@ -29,9 +29,31 @@ struct MCPConnection: Codable, Equatable {
     let url: String
     let client: String
     let language: String
+    var requestedAt: Double? = nil
+    var sid: String? = nil
+
+    func matches(_ system: SAPSystem) -> Bool {
+        systemID == system.id && source == MCPSource(system) && language == system.lang
+            && (sid == nil || sid == system.sid) && (system.client.isEmpty || client == system.client)
+    }
+
+    func syncState(online: Bool, snapshot: MCPStatusSnapshot?, now: TimeInterval) -> MCPDisplayState {
+        guard online else { return .waitingForDSH }
+        if let snapshot, snapshot.revision == revision {
+            switch snapshot.state {
+            case "connected": return .loaded
+            case "failed": return .failed
+            case "credential": return .needsCredential
+            default: break
+            }
+        }
+        guard let requestedAt, (0..<45).contains(now - requestedAt) else { return .unconfirmed }
+        return .syncing
+    }
 
     init(system: SAPSystem, url: URL, client: String, existingName: String? = nil) {
         systemID = system.id
+        self.sid = system.sid
         source = MCPSource(system)
         revision = UUID().uuidString
         let sidBytes = system.sid.uppercased().utf8.filter { (48...57).contains($0) || (65...90).contains($0) }
@@ -41,6 +63,7 @@ struct MCPConnection: Codable, Equatable {
         self.url = url.absoluteString
         self.client = client
         language = system.lang
+        requestedAt = Date().timeIntervalSince1970
     }
 
     var key: String { Self.key(for: systemID) }
@@ -114,6 +137,8 @@ struct MCPBridgeFiles {
         struct Entry: Decodable {
             let revision: String
             let state: String
+            let toolCount: Int?
+            let lastError: String?
         }
         let updatedAt: TimeInterval
         let entries: [String: Entry]
@@ -141,6 +166,7 @@ struct MCPBridgeFiles {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         try JSONEncoder().encode(connections).write(to: connectionsURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: connectionsURL.path)
     }
 
     func reportStartup(_ state: String, for connection: MCPConnection) {
@@ -153,7 +179,7 @@ struct MCPBridgeFiles {
     func status() -> Status? {
         guard let data = try? Data(contentsOf: directory.appendingPathComponent("status.json")),
               let status = try? JSONDecoder().decode(Status.self, from: data),
-              Date().timeIntervalSince1970 - status.updatedAt < 6 else { return nil }
+              (-2..<6).contains(Date().timeIntervalSince1970 - status.updatedAt) else { return nil }
         return status
     }
 }
@@ -223,13 +249,20 @@ enum MCPLauncher {
         return existing.isEmpty ? nil : existing.joined(separator: ":")
     }
 
+    static var mcpServerPath: String? {
+        let dsh = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dsh")
+        let path = dsh.appendingPathComponent("mcp/abap-adt-mcp/node_modules/abap-adt-mcp/dist/index.js").path
+        return FileManager.default.isReadableFile(atPath: path) ? path : nil
+    }
+
     static func serve(key: String, revision: String, files: MCPBridgeFiles = .local) throws {
         guard let connection = try files.connections()[key], connection.key == key, connection.revision == revision else {
             throw MCPSyncError.needsReview
         }
         let data = try Data(contentsOf: files.appDirectory.appendingPathComponent("systems.json"))
         guard let system = try JSONDecoder().decode([SAPSystem].self, from: data).first(where: { $0.id == connection.systemID }),
-              MCPSource(system) == connection.source else { throw MCPSyncError.needsReview }
+              connection.matches(system) else { throw MCPSyncError.needsReview }
+        _ = try ConnectionResolver.resolveMCP(system, client: connection.client)
         files.reportStartup("starting", for: connection)
         let settings = try connection.environment(rfcLibrary: connection.source.routerHost.isEmpty ? nil : rfcLibrary)
         let vaultURL = files.appDirectory.appendingPathComponent("vault.json")
@@ -238,12 +271,11 @@ enum MCPLauncher {
             throw MCPSyncError.needsPassword
         }
 
-        let dsh = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".dsh")
-        let server = dsh.appendingPathComponent("mcp/abap-adt-mcp/node_modules/abap-adt-mcp/dist/index.js").path
-        guard let node = nodeExecutable, FileManager.default.isReadableFile(atPath: server) else {
+        guard let node = nodeExecutable, let server = mcpServerPath else {
             throw MCPSyncError.missingRuntime
         }
         var environment = settings
+        unsetenv("SAP_SYSTEMS_FILE")
         if let nodeModulePath {
             environment["NODE_PATH"] = nodeModulePath
         }
