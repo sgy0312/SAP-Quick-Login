@@ -11,6 +11,20 @@ import Foundation
         try vault.createMasterPassword("fixture-only", confirm: "fixture-only", saveMaster: false)
         try Data("[]".utf8).write(to: url)
         let store = SystemStore(bridge: files, vault: vault)
+        let narrow = store.tableLayout(available: 400)
+        precondition(narrow.tableWidth == 609)
+        for width: CGFloat in [609, 610, 724, 900.5, 1400] {
+            let layout = store.tableLayout(available: width)
+            let columns = store.columnOrder.reduce(CGFloat.zero) { $0 + layout.columnWidth($1) }
+            precondition(layout.tableWidth == width && columns + 206 == width)
+            precondition(layout.columnWidth(.password) == 28 && layout.columnWidth(.sid) == 34)
+        }
+        let wide = store.tableLayout(available: 724)
+        precondition(wide.columnWidth(.name) > 123 && wide.columnWidth(.server) > 100 && wide.columnWidth(.user) > 52)
+        store.setColumnWidth(180, for: .name)
+        let manual = store.tableLayout(available: 724)
+        precondition(manual.columnWidth(.name) == 180 && manual.tableWidth == 724)
+        precondition(store.tableLayout(available: 400).tableWidth == 666)
         precondition(store.systems.isEmpty)
         store.newSid = "dev"; store.newName = "A"; store.newUser = "EXAMPLE"
         store.newHost = "sap.invalid"; store.newClient = "001"; store.newPassword = "dummy"
@@ -45,6 +59,25 @@ import Foundation
         store.duplicateSystem(a)
         let b = store.systems[1]
         precondition(b.name == "A(1)" && b.origin == .duplicate && store.mcpConnections.count == 1)
+        store.toggleSelection(a)
+        precondition(store.selectionCount == 2)
+        store.lastMainClickID = a.id
+        store.lastMainClickTime = Date()
+        store.menuBarSelectedID = b.id
+        store.resetMainSelection()
+        precondition(store.lastMainClickID == nil && store.lastMainClickTime == nil)
+        for layout in [AppLayout.split, .compact] {
+            store.layout = layout
+            store.searchText = ""
+            store.selectedGroup = a.group
+            precondition(store.selectedSystem == nil && store.selectionCount == 0)
+            store.selectSystem(a)
+            precondition(store.selectedSystem?.id == a.id && store.selectionCount == 1)
+            store.searchText = b.name
+            precondition(store.selectedSystem == nil && store.selectionCount == 0)
+            store.searchText = ""
+            precondition(store.selectedSystem == nil && store.selectionCount == 0)
+        }
         try store.savePassword("changed", for: a)
         let revision = store.mcpConnections[key]!.revision
         precondition(revision != original.revision && vault.password(for: b) == "dummy")
@@ -69,6 +102,72 @@ import Foundation
         store.deleteSelectedSystems()
         let final = try files.connections()
         precondition(final.isEmpty && vault.passwordCount == 0 && SystemStore(bridge: files, vault: vault).systems.isEmpty)
+
+        // Keyboard navigation: arrows move through the visible order, skip
+        // collapsed groups and stay inside bounds.
+        func add(_ name: String, _ sid: String, _ group: String) throws {
+            store.newName = name; store.newSid = sid; store.newHost = "sap.invalid"
+            store.newPort = "3200"; store.newClient = "001"; store.newUser = "EXAMPLE"
+            store.newLanguage = "EN"; store.newGroup = group; store.newPassword = ""
+            try store.addSystemFromForm()
+        }
+        try add("Alpha", "AAA", "G1")
+        try add("Beta", "BBB", "G2")
+        try add("Gamma", "CCC", "G1")
+        let ids = store.systems.map(\.id)
+        precondition(ids.count == 3)
+
+        store.layout = .split; store.searchText = ""; store.selectedGroup = nil
+        store.resetMainSelection()
+        precondition(store.selectedSystem == nil)
+        precondition(store.moveMainSelection(by: 1) && store.selectedSystem?.id == ids[0])
+        precondition(store.moveMainSelection(by: 1) && store.selectedSystem?.id == ids[1])
+        precondition(store.moveMainSelection(by: 1) && store.selectedSystem?.id == ids[2])
+        precondition(store.moveMainSelection(by: 1) && store.selectedSystem?.id == ids[2])
+        precondition(store.moveMainSelection(by: -1) && store.selectedSystem?.id == ids[1])
+        precondition(store.lastMainClickID == nil && store.selectionCount == 1)
+        store.resetMainSelection()
+        precondition(store.moveMainSelection(by: -1) && store.selectedSystem?.id == ids[2])
+
+        store.selectedGroup = "G1"
+        store.resetMainSelection()
+        precondition(store.moveMainSelection(by: 1) && store.selectedSystem?.id == ids[0])
+        precondition(store.moveMainSelection(by: 1) && store.selectedSystem?.id == ids[2])
+
+        store.layout = .compact; store.selectedGroup = nil
+        store.collapsedGroups = ["G1"]
+        store.resetMainSelection()
+        precondition(store.moveMainSelection(by: 1) && store.selectedSystem?.id == ids[1])
+        precondition(store.moveMainSelection(by: 1) && store.selectedSystem?.id == ids[1])
+        store.collapsedGroups = []
+
+        store.searchText = "gamma"
+        store.resetMainSelection()
+        precondition(store.moveMainSelection(by: 1) && store.selectedSystem?.id == ids[2])
+        store.searchText = "no-such-system"
+        store.resetMainSelection()
+        precondition(!store.moveMainSelection(by: 1) && store.selectedSystem == nil)
+        store.searchText = ""
+
+        store.collapsedGroups = ["G1"]
+        store.menuBarSelectedID = nil
+        precondition(store.moveMenuBarSelection(by: 1) && store.menuBarSelectedID == ids[1])
+        precondition(store.moveMenuBarSelection(by: 1) && store.menuBarSelectedID == ids[1])
+        store.collapsedGroups = []
+        // Menu bar groups by workspace: G1 has Alpha and Gamma, then G2 has Beta.
+        store.menuBarSelectedID = nil
+        precondition(store.moveMenuBarSelection(by: 1) && store.menuBarSelectedID == ids[0])
+        precondition(store.moveMenuBarSelection(by: 1) && store.menuBarSelectedID == ids[2])
+        precondition(store.moveMenuBarSelection(by: 1) && store.menuBarSelectedID == ids[1])
+        precondition(store.moveMenuBarSelection(by: 1) && store.menuBarSelectedID == ids[1])
+        precondition(store.moveMenuBarSelection(by: -1) && store.menuBarSelectedID == ids[2])
+        store.searchText = "alpha"
+        store.menuBarSelectedID = nil
+        precondition(store.moveMenuBarSelection(by: 1) && store.menuBarSelectedID == ids[0])
+        store.searchText = "no-such-system"
+        precondition(!store.moveMenuBarSelection(by: 1))
+        store.searchText = ""
+
         print("PASS: resolver, RFC, sync, timeout, duplicate, merge, rollback, batch, delete, restart")
     }
 }

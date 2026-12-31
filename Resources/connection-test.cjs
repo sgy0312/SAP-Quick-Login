@@ -64,7 +64,7 @@ async function main() {
   const { Client } = require('@modelcontextprotocol/sdk/client/index.js')
   const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js')
   const transport = new StdioClientTransport({ command: node, args: [server], env, stderr: 'ignore' })
-  const client = new Client({ name: 'SAPQuickLoginConnectionTest', version: '0.7' }, { capabilities: {} })
+  const client = new Client({ name: 'SAPQuickLoginConnectionTest', version: '0.8' }, { capabilities: {} })
   return testConnection(client, transport)
 }
 

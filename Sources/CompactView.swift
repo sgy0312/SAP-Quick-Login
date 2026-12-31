@@ -22,33 +22,42 @@ struct CompactView: View {
                     message: "试试系统名、SID 或服务器地址。也可以点底部“重新导入”从 SAP GUI 同步。"
                 )
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(store.filteredGroups) { group in
-                            GroupHeaderView(
-                                name: group.name,
-                                count: group.systems.count,
-                                collapsed: store.collapsedGroups.contains(group.name)
-                            ) {
-                                if store.collapsedGroups.contains(group.name) {
-                                    store.collapsedGroups.remove(group.name)
-                                } else {
-                                    store.collapsedGroups.insert(group.name)
+                ScrollViewReader { scroller in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(store.filteredGroups) { group in
+                                GroupHeaderView(
+                                    name: group.name,
+                                    count: group.systems.count,
+                                    collapsed: store.collapsedGroups.contains(group.name)
+                                ) {
+                                    if store.collapsedGroups.contains(group.name) {
+                                        store.collapsedGroups.remove(group.name)
+                                    } else {
+                                        store.collapsedGroups.insert(group.name)
+                                    }
                                 }
-                            }
 
-                            if !store.collapsedGroups.contains(group.name) {
-                                ForEach(group.systems) { system in
-                                    CompactRow(
-                                        system: system,
-                                        selected: store.selectedSystemIDs.contains(system.id),
-                                        onSelect: { store.handleMainRowClick(system) }
-                                    )
+                                if !store.collapsedGroups.contains(group.name) {
+                                    ForEach(group.systems) { system in
+                                        CompactRow(
+                                            system: system,
+                                            selected: store.selectedSystemIDs.contains(system.id),
+                                            onSelect: { store.handleMainRowClick(system) }
+                                        )
+                                        .id(system.id)
+                                    }
                                 }
                             }
                         }
+                        .padding(.bottom, 8)
                     }
-                    .padding(.bottom, 8)
+                    .onChange(of: store.selectedSystem?.id) { _, id in
+                        guard let id else { return }
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            scroller.scrollTo(id, anchor: nil)
+                        }
+                    }
                 }
             }
 

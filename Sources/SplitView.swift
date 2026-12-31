@@ -4,6 +4,39 @@ private final class MCPPopoverState: ObservableObject {
     @Published var isPresented = false
 }
 
+// Measure once per viewport. Header, rows and empty state use the same dimensions.
+struct SystemTableLayout {
+    let tableWidth: CGFloat
+    private let widths: [SystemSortColumn: CGFloat]
+
+    init(available: CGFloat, custom: [SystemSortColumn: CGFloat], mcpWidth: CGFloat) {
+        var values: [SystemSortColumn: CGFloat] = [
+            .name: 123, .sid: 34, .client: 38, .server: 100,
+            .user: 52, .language: 28, .password: 28
+        ]
+        values.merge(custom) { _, manual in manual }
+        // Checkbox, edit button, MCP, inter-column spacing and outer padding.
+        let fixed = 16 + 18 + mcpWidth + CGFloat(values.count + 2) * 8 + 28
+        let base = fixed + values.values.reduce(0, +)
+        tableWidth = max(base, available)
+        let flexible: [(SystemSortColumn, CGFloat)] = [(.name, 45), (.server, 35), (.user, 20)]
+        let automatic = flexible.filter { custom[$0.0] == nil }
+        // When all three widths are explicit, let the name column absorb any surplus.
+        let targets = automatic.isEmpty ? [(.name, CGFloat(1))] : automatic
+        var extra = tableWidth - base
+        var weight = targets.reduce(CGFloat.zero) { $0 + $1.1 }
+        for (column, share) in targets {
+            let delta = weight == share ? extra : (extra * share / weight).rounded(.down)
+            values[column, default: 0] += delta
+            extra -= delta
+            weight -= share
+        }
+        widths = values
+    }
+
+    func columnWidth(_ column: SystemSortColumn) -> CGFloat { widths[column, default: 0] }
+}
+
 struct SplitView: View {
     @EnvironmentObject var store: SystemStore
     var searchFocused: FocusState<Bool>.Binding
@@ -26,33 +59,44 @@ struct SplitView: View {
                 .padding(.bottom, 8)
 
                 GeometryReader { proxy in
+                    let layout = store.tableLayout(available: proxy.size.width)
                     ScrollView(.horizontal, showsIndicators: true) {
                         VStack(spacing: 0) {
-                            TableHeader()
+                            TableHeader(layout: layout)
 
                             if store.visibleSystems.isEmpty {
                                 EmptyState(
                                     title: "这个工作区没有系统",
                                     message: "换一个工作区，或点底部“重新导入”从 SAP GUI 同步。"
                                 )
-                                .frame(width: store.tableWidth, height: max(0, proxy.size.height - 24))
+                                .frame(width: layout.tableWidth, height: max(0, proxy.size.height - 24))
                             } else {
-                                ScrollView {
-                                    LazyVStack(spacing: 0) {
-                                        ForEach(store.visibleSystems) { system in
-                                            SystemTableRow(
-                                                system: system,
-                                                selected: store.selectedSystemIDs.contains(system.id),
-                                                onSelect: { store.handleMainRowClick(system) }
-                                            )
+                                ScrollViewReader { scroller in
+                                    ScrollView {
+                                        LazyVStack(spacing: 0) {
+                                            ForEach(store.visibleSystems) { system in
+                                                SystemTableRow(
+                                                    layout: layout,
+                                                    system: system,
+                                                    selected: store.selectedSystemIDs.contains(system.id),
+                                                    onSelect: { store.handleMainRowClick(system) }
+                                                )
+                                                .id(system.id)
+                                            }
+                                        }
+                                        .padding(.bottom, 8)
+                                    }
+                                    .frame(height: max(0, proxy.size.height - 24))
+                                    .onChange(of: store.selectedSystem?.id) { _, id in
+                                        guard let id else { return }
+                                        withAnimation(.easeOut(duration: 0.12)) {
+                                            scroller.scrollTo(id, anchor: nil)
                                         }
                                     }
-                                    .padding(.bottom, 8)
                                 }
-                                .frame(height: max(0, proxy.size.height - 24))
                             }
                         }
-                        .frame(width: store.tableWidth, height: proxy.size.height, alignment: .topLeading)
+                        .frame(width: layout.tableWidth, height: proxy.size.height, alignment: .topLeading)
                     }
                 }
 
@@ -175,6 +219,7 @@ struct SidebarItem: View {
 }
 
 struct TableHeader: View {
+    let layout: SystemTableLayout
     @EnvironmentObject var store: SystemStore
 
     var body: some View {
@@ -198,13 +243,13 @@ struct TableHeader: View {
         .font(.system(size: 9.5, weight: .semibold))
         .foregroundStyle(Theme.detail)
         .padding(.horizontal, 14)
-        .frame(width: store.tableWidth, height: 24, alignment: .leading)
+        .frame(width: layout.tableWidth, height: 24, alignment: .leading)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 
     private func headerCell(_ column: SystemSortColumn) -> some View {
         let width = Binding(
-            get: { store.columnWidth(column) },
+            get: { layout.columnWidth(column) },
             set: { store.setColumnWidth($0, for: column) }
         )
         return headerButton(title(for: column), column: column)
@@ -293,7 +338,7 @@ struct ColumnResizeHandle: View {
             .frame(width: 8)
             .contentShape(Rectangle())
             .gesture(
-                DragGesture(minimumDistance: 1)
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .updating($startWidth) { _, state, _ in
                         if state == nil { state = width }
                     }
@@ -306,6 +351,7 @@ struct ColumnResizeHandle: View {
 }
 
 struct SystemTableRow: View {
+    let layout: SystemTableLayout
     @EnvironmentObject var store: SystemStore
     let system: SAPSystem
     let selected: Bool
@@ -372,7 +418,7 @@ struct SystemTableRow: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(width: store.tableWidth, alignment: .leading)
+        .frame(width: layout.tableWidth, alignment: .leading)
         .frame(minHeight: 40)
         .contentShape(Rectangle())
         .background(RowSelection(selected: selected))
@@ -406,37 +452,37 @@ struct SystemTableRow: View {
                     SourceMark(origin: system.displayOrigin)
                 }
             }
-            .frame(width: store.columnWidth(.name), alignment: .leading)
+            .frame(width: layout.columnWidth(.name), alignment: .leading)
         case .sid:
             Text(system.sid)
                 .font(.system(size: 9.5, design: .monospaced))
                 .foregroundStyle(secondaryColor)
-                .frame(width: store.columnWidth(.sid), alignment: .leading)
+                .frame(width: layout.columnWidth(.sid), alignment: .leading)
         case .client:
             Text(system.clientLabel)
                 .font(.system(size: 10.5))
                 .foregroundStyle(secondaryColor)
-                .frame(width: store.columnWidth(.client), alignment: .leading)
+                .frame(width: layout.columnWidth(.client), alignment: .leading)
         case .server:
             Text(system.server)
                 .font(.system(size: 10.5))
                 .foregroundStyle(secondaryColor)
                 .lineLimit(1)
-                .frame(width: store.columnWidth(.server), alignment: .leading)
+                .frame(width: layout.columnWidth(.server), alignment: .leading)
         case .user:
             Text(system.displayUser)
                 .font(.system(size: 10.5))
                 .foregroundStyle(secondaryColor)
                 .lineLimit(1)
-                .frame(width: store.columnWidth(.user), alignment: .leading)
+                .frame(width: layout.columnWidth(.user), alignment: .leading)
         case .language:
             Text(system.lang)
                 .font(.system(size: 9.5, design: .monospaced))
                 .foregroundStyle(secondaryColor)
-                .frame(width: store.columnWidth(.language), alignment: .leading)
+                .frame(width: layout.columnWidth(.language), alignment: .leading)
         case .password:
             KeyStatusIcon(saved: system.isPasswordSaved, size: 11)
-                .frame(width: store.columnWidth(.password))
+                .frame(width: layout.columnWidth(.password))
         }
     }
 }

@@ -11,14 +11,6 @@ struct MainWindowView: View {
             GlassShelfBackground(cornerRadius: 18)
             Theme.window.opacity(ShelfGlass.reduceTransparency ? 1 : 0.92)
 
-            VStack(spacing: 0) {
-                Theme.window.opacity(0.88)
-                    .frame(height: 44)
-                Spacer(minLength: 0)
-            }
-            .ignoresSafeArea(edges: .top)
-            .allowsHitTesting(false)
-
             Group {
                 if vault.isUnlocked {
                 VStack(spacing: 0) {
@@ -44,7 +36,13 @@ struct MainWindowView: View {
                 .stroke(Theme.line, lineWidth: 1)
         )
         .frame(minWidth: 600, minHeight: 480)
-        .background(Color.clear)
+        // Cover the native title bar outside the rounded content clip, leaving the list glass intact.
+        .background(alignment: .top) {
+            Theme.window
+                .frame(height: 44)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+        }
         .background(
             WindowAccessor { resolvedWindow in
                 guard let resolvedWindow else { return }
@@ -54,7 +52,7 @@ struct MainWindowView: View {
             }
         )
         .onAppear {
-            store.selectedID = nil
+            store.resetMainSelection()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 searchFocused = true
                 if let window = NSApp.keyWindow {
@@ -63,7 +61,7 @@ struct MainWindowView: View {
             }
         }
         .onDisappear {
-            store.selectedID = nil
+            store.resetMainSelection()
         }
         .onChange(of: store.layout) { _, _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -136,6 +134,27 @@ struct MainWindowView: View {
         } message: {
             Text(store.errorMessage ?? "")
         }
+        .modifier(WindowKeyNavigation(
+            isActive: vault.isUnlocked,
+            onFocusSearch: { searchFocused = true },
+            onMove: { store.moveMainSelection(by: $0) },
+            onReturn: {
+                guard let selected = store.selectedSystem else { return false }
+                store.requestLaunch(selected)
+                return true
+            },
+            onEscape: {
+                if !store.searchText.isEmpty {
+                    store.searchText = ""
+                    return true
+                }
+                if store.selectedSystem != nil {
+                    store.resetMainSelection()
+                    return true
+                }
+                return false
+            }
+        ))
     }
 
     private func configureWindow(_ window: NSWindow) {
@@ -143,8 +162,9 @@ struct MainWindowView: View {
         window.contentMinSize = NSSize(width: 600, height: 480)
         window.setFrameAutosaveName("SAPQuickLoginMain")
         window.isOpaque = false
-        window.backgroundColor = .clear
+        window.backgroundColor = NSColor(Theme.window)
         window.hasShadow = true
-        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = false
     }
 }

@@ -21,6 +21,28 @@ struct MenuBarView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .modifier(WindowKeyNavigation(
+            isActive: vault.isUnlocked,
+            onFocusSearch: { searchFocused = true },
+            onMove: { store.moveMenuBarSelection(by: $0) },
+            onReturn: {
+                guard let id = store.menuBarSelectedID,
+                      let selected = store.systems.first(where: { $0.id == id }) else { return false }
+                launchFromMenuBar(selected)
+                return true
+            },
+            onEscape: {
+                if !store.searchText.isEmpty {
+                    store.searchText = ""
+                    return true
+                }
+                if store.menuBarSelectedID != nil {
+                    store.menuBarSelectedID = nil
+                    return true
+                }
+                return false
+            }
+        ))
     }
 
     private var unlockedContent: some View {
@@ -49,25 +71,26 @@ struct MenuBarView: View {
                     message: "试试系统名、SID 或服务器地址。"
                 )
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(store.menuBarGroups) { group in
-                            GroupHeaderView(
-                                name: group.name,
-                                count: group.systems.count,
-                                collapsed: store.collapsedGroups.contains(group.name)
-                            ) {
-                                if store.collapsedGroups.contains(group.name) {
-                                    store.collapsedGroups.remove(group.name)
-                                } else {
-                                    store.collapsedGroups.insert(group.name)
+                ScrollViewReader { scroller in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(store.menuBarGroups) { group in
+                                GroupHeaderView(
+                                    name: group.name,
+                                    count: group.systems.count,
+                                    collapsed: store.collapsedGroups.contains(group.name)
+                                ) {
+                                    if store.collapsedGroups.contains(group.name) {
+                                        store.collapsedGroups.remove(group.name)
+                                    } else {
+                                        store.collapsedGroups.insert(group.name)
+                                    }
                                 }
-                            }
-                            .onDrop(of: [.text], delegate: MenuBarGroupDropDelegate(group: group.name, store: store))
+                                .onDrop(of: [.text], delegate: MenuBarGroupDropDelegate(group: group.name, store: store))
 
-                            if !store.collapsedGroups.contains(group.name) {
-                                ForEach(group.systems) { system in
-                                    MenuBarRow(system: system, selected: store.menuBarSelectedID == system.id)
+                                if !store.collapsedGroups.contains(group.name) {
+                                    ForEach(group.systems) { system in
+                                        MenuBarRow(system: system, selected: store.menuBarSelectedID == system.id)
                                         .overlay(alignment: .top) {
                                             if store.dropTargetSystemID == system.id {
                                                 Rectangle()
@@ -95,21 +118,27 @@ struct MenuBarView: View {
                                             Divider()
                                             Button("修改") {
                                                 store.menuBarSelectedID = system.id
-                                                store.selectedID = system.id
                                                 MenuBarEditWindowController.shared.show(system: system, store: store)
                                             }
                                             Button("删除", role: .destructive) {
                                                 store.menuBarSelectedID = system.id
-                                                store.selectedID = system.id
                                                 store.showDeleteSystemConfirm = false
                                                 store.showMenuDeleteSystemConfirm = true
                                             }
                                         }
+                                        .id(system.id)
+                                    }
                                 }
                             }
                         }
+                        .padding(.bottom, 6)
                     }
-                    .padding(.bottom, 6)
+                    .onChange(of: store.menuBarSelectedID) { _, id in
+                        guard let id else { return }
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            scroller.scrollTo(id, anchor: nil)
+                        }
+                    }
                 }
             }
 
@@ -166,12 +195,12 @@ struct MenuBarView: View {
         .alert("删除系统？", isPresented: $store.showMenuDeleteSystemConfirm) {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) {
-                if let selected = store.selectedSystem {
+                if let selected = store.systems.first(where: { $0.id == store.menuBarSelectedID }) {
                     store.deleteSystem(selected)
                 }
             }
         } message: {
-            Text(store.deletionMessage(for: Set([store.selectedSystem?.id].compactMap { $0 })))
+            Text(store.deletionMessage(for: Set([store.menuBarSelectedID].compactMap { $0 })))
         }
     }
 
@@ -183,11 +212,9 @@ struct MenuBarView: View {
             store.lastMenuClickID = nil
             store.lastMenuClickTime = nil
             store.menuBarSelectedID = system.id
-            store.selectedID = system.id
             launchFromMenuBar(system)
         } else {
             store.menuBarSelectedID = system.id
-            store.selectedID = system.id
             store.lastMenuClickID = system.id
             store.lastMenuClickTime = now
         }
@@ -210,6 +237,7 @@ struct MenuBarView: View {
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            store.resetMainSelection()
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }

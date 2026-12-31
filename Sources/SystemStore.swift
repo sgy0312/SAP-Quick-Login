@@ -30,13 +30,7 @@ final class SystemStore: ObservableObject {
     }
     @Published var sortColumn: SystemSortColumn?
     @Published var sortAscending = true
-    @Published var colSystem: CGFloat = 123
-    @Published var colSID: CGFloat = 34
-    @Published var colClient: CGFloat = 38
-    @Published var colServer: CGFloat = 100
-    @Published var colUser: CGFloat = 52
-    @Published var colLanguage: CGFloat = 28
-    @Published var colPassword: CGFloat = 28
+    @Published private(set) var customWidths: [SystemSortColumn: CGFloat] = [:]
     let colMCP: CGFloat = 72
     @Published var columnOrder: [SystemSortColumn] = [.name, .sid, .client, .server, .user, .language, .password] {
         didSet {
@@ -241,28 +235,12 @@ final class SystemStore: ObservableObject {
         systems.filter(\.isPasswordSaved).count
     }
 
-    func columnWidth(_ column: SystemSortColumn) -> CGFloat {
-        switch column {
-        case .name: return colSystem
-        case .sid: return colSID
-        case .client: return colClient
-        case .server: return colServer
-        case .user: return colUser
-        case .language: return colLanguage
-        case .password: return colPassword
-        }
+    func setColumnWidth(_ width: CGFloat, for column: SystemSortColumn) {
+        customWidths[column] = width
     }
 
-    func setColumnWidth(_ width: CGFloat, for column: SystemSortColumn) {
-        switch column {
-        case .name: colSystem = width
-        case .sid: colSID = width
-        case .client: colClient = width
-        case .server: colServer = width
-        case .user: colUser = width
-        case .language: colLanguage = width
-        case .password: colPassword = width
-        }
+    func tableLayout(available: CGFloat) -> SystemTableLayout {
+        SystemTableLayout(available: available, custom: customWidths, mcpWidth: colMCP)
     }
 
     func moveColumn(_ source: SystemSortColumn, after target: SystemSortColumn) {
@@ -271,10 +249,6 @@ final class SystemStore: ObservableObject {
         let column = columnOrder.remove(at: sourceIndex)
         let targetIndex = columnOrder.firstIndex(of: target) ?? columnOrder.count - 1
         columnOrder.insert(column, at: min(targetIndex + 1, columnOrder.count))
-    }
-
-    var tableWidth: CGFloat {
-        16 + 18 + columnOrder.reduce(0) { $0 + columnWidth($1) } + colMCP + CGFloat(2 + columnOrder.count) * 8 + 28
     }
 
     var selectedSystem: SAPSystem? {
@@ -286,6 +260,63 @@ final class SystemStore: ObservableObject {
     }
 
     var selectionCount: Int { selectedSystemIDs.count }
+
+    func resetMainSelection() {
+        selectedID = nil // Also clears the batch selection through didSet.
+        lastMainClickID = nil
+        lastMainClickTime = nil
+    }
+
+    /// Order of rows as shown in the main window, skipping collapsed groups.
+    var mainKeyboardSystems: [SAPSystem] {
+        switch layout {
+        case .split:
+            return visibleSystems
+        case .compact:
+            return filteredGroups.flatMap { group in
+                collapsedGroups.contains(group.name) ? [] : group.systems
+            }
+        }
+    }
+
+    /// Order of rows as shown in the menu bar popover, skipping collapsed groups.
+    var menuBarVisibleSystems: [SAPSystem] {
+        menuBarGroups.flatMap { group in
+            collapsedGroups.contains(group.name) ? [] : group.systems
+        }
+    }
+
+    @discardableResult
+    func moveMainSelection(by offset: Int) -> Bool {
+        let list = mainKeyboardSystems
+        guard !list.isEmpty, offset != 0 else { return false }
+        let current = selectedID.flatMap { id in list.firstIndex { $0.id == id } }
+        let index: Int
+        if let current {
+            index = min(max(current + offset, 0), list.count - 1)
+        } else {
+            index = offset > 0 ? 0 : list.count - 1
+        }
+        let target = list[index]
+        selectedSystemIDs = [target.id]
+        selectedID = target.id
+        lastMainClickID = nil
+        lastMainClickTime = nil
+        return true
+    }
+
+    @discardableResult
+    func moveMenuBarSelection(by offset: Int) -> Bool {
+        let list = menuBarVisibleSystems
+        guard !list.isEmpty, offset != 0 else { return false }
+        let current = menuBarSelectedID.flatMap { id in list.firstIndex { $0.id == id } }
+        let index = current.map { min(max($0 + offset, 0), list.count - 1) }
+            ?? (offset > 0 ? 0 : list.count - 1)
+        menuBarSelectedID = list[index].id
+        lastMenuClickID = nil
+        lastMenuClickTime = nil
+        return true
+    }
 
     func selectSystem(_ system: SAPSystem, modifiers: NSEvent.ModifierFlags = []) {
         if modifiers.contains(.shift),
@@ -815,7 +846,7 @@ final class SystemStore: ObservableObject {
         try commit(systems.filter { !ids.contains($0.id) })
         selectedSystemIDs.subtract(ids)
         if let selectedID, ids.contains(selectedID) {
-            self.selectedID = selectedSystemIDs.first ?? systems.first?.id
+            self.selectedID = selectedSystemIDs.first
         }
         if let manageSelectionID, ids.contains(manageSelectionID) {
             self.manageSelectionID = systems.first?.id
@@ -826,9 +857,14 @@ final class SystemStore: ObservableObject {
     }
 
     func ensureSelectionVisible() {
-        let visible = visibleSystems
-        if let selectedID, visible.contains(where: { $0.id == selectedID }) { return }
-        selectedID = visible.first?.id
+        guard let selectedID else { return }
+        let visible = Set(visibleSystems.map(\.id))
+        selectedSystemIDs.formIntersection(visible)
+        if !visible.contains(selectedID) {
+            self.selectedID = selectedSystemIDs.first
+            lastMainClickID = nil
+            lastMainClickTime = nil
+        }
     }
 
     func hasPassword(for system: SAPSystem) -> Bool {
